@@ -214,7 +214,9 @@ function readItem(isNew) {
   return f;
 }
 function openAdd() {
-  openModal('<h3>상품 추가</h3>' + formItem() + '<div class="actions"><button class="btn gray" data-act="close">취소</button><button class="btn" data-act="doAdd">추가</button></div>');
+  openModal('<h3>상품 추가</h3>' +
+    '<div class="panel"><div class="field"><label>번개장터 글 붙여넣기 (선택)</label><textarea id="p_text" placeholder="번개장터에서 상품 제목·가격이 보이는 글을 복사해 붙여넣으세요"></textarea></div>' +
+    '<button class="btn ghost block" data-act="doParse">자동 채우기</button><div id="pmsg" class="hint"></div></div>' + formItem() + '<div class="actions"><button class="btn gray" data-act="close">취소</button><button class="btn" data-act="doAdd">추가</button></div>');
   bindCalc(); updateCalc();
 }
 function bindCalc() { ['f_want', 'f_list'].forEach(function (id) { var e = $('#' + id); if (e) e.addEventListener('input', updateCalc); }); }
@@ -251,6 +253,65 @@ function sellCalc() {
   if (c !== null && !isNaN(c)) html += '<div class="line big"><span>순이익</span><span class="' + (st - c >= 0 ? 'good' : 'bad') + '">' + sgn(st - c) + (bonus ? ' (적립 포함 ' + sgn(st - c + bonus) + ')' : '') + '</span></div>';
   else html += '<div class="line big"><span>순이익</span><span class="bad">매입가를 넣으면 계산돼요</span></div>';
   el.innerHTML = html;
+}
+
+
+/* ---------- 번개장터 글 붙여넣기 → 자동 채우기 ---------- */
+var SERIES_HINTS = [
+  [/chaos\s*rising|카오스\s*라이징/i, 'Chaos Rising'],
+  [/메가\s*드림\s*ex/i, '메가 드림 EX'],
+  [/30\s*주년/, '30th Celebration'],
+  [/캡틴\s*피카츄/, 'Captain Pikachu'],
+  [/mega\s*ex|메가\s*ex/i, 'MEGA ex']
+];
+function norm(s) { return String(s || '').toLowerCase().replace(/[\s\[\]()\-_·,.]/g, ''); }
+function parseListing(text) {
+  var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+  var noise = /^(\d+\s*(초|분|시간|일)\s*전|판매\s*완료|예약중|배송비\s*(포함|별도)?|안전결제|번개톡|찜\s*\d*|조회\s*\d*|채팅\s*\d*|새\s*상품|중고|공유|신고)/;
+  var priceRe = /^(?:[₩￦])?\s*(\d{1,3}(?:,\d{3})+|\d{4,})\s*원?$/;
+  var price = null, title = '', i, m;
+  for (i = 0; i < lines.length && i < 12; i++) {
+    m = lines[i].match(priceRe);
+    if (m && price === null) { price = Number(m[1].replace(/,/g, '')); continue; }
+    if (!title && !m && !noise.test(lines[i]) && lines[i].length >= 2) title = lines[i];
+  }
+  if (price === null) { m = String(text).match(/(\d{1,3}(?:,\d{3})+)\s*원/); if (m) price = Number(m[1].replace(/,/g, '')); }
+  title = title.replace(/\s+/g, ' ');
+  var all = (title + ' ' + lines.slice(0, 15).join(' '));
+  var kind = '';
+  if (/도감/.test(title)) kind = '시리즈 도감';
+  else if (/묶음|남은\s*카드/.test(title)) kind = '남은 카드 묶음';
+  else if (/알람|시계|잡지|굿즈|피규어|인형/.test(title)) kind = '굿즈';
+  else if (/박스|box|번들|부스터|세트|미개봉/i.test(title)) kind = '미개봉 박스';
+  var series = '';
+  for (i = 0; i < SERIES_HINTS.length; i++) { if (SERIES_HINTS[i][0].test(title)) { series = SERIES_HINTS[i][1]; break; } }
+  var q = title.match(/(\d+)\s*박스/);
+  return { name: title, price: price, kind: kind, series: series, qty: q ? Number(q[1]) : null };
+}
+function findDup(name) {
+  var n = norm(name); if (!n) return null;
+  return state.rows.filter(function (r) { var x = norm(r.name); return x && (x === n || x.indexOf(n) >= 0 || n.indexOf(x) >= 0); })[0] || null;
+}
+function doParse() {
+  var res = parseListing(val('p_text')), msg = $('#pmsg');
+  if (!res.name && res.price === null) { msg.className = 'hint bad'; msg.textContent = '제목과 가격을 찾지 못했어요. 글 전체를 복사해서 다시 붙여넣어 보세요.'; return; }
+  var fee = state.meta.fee;
+  if (res.name) $('#f_name').value = res.name;
+  if (res.kind) $('#f_kind').value = res.kind;
+  if (res.series) $('#f_series').value = res.series;
+  if (res.qty) $('#f_qty').value = res.qty;
+  $('#f_status').value = '판매중';
+  if (res.price !== null) {
+    var want = Math.round(res.price * (1 - fee));
+    $('#f_want').value = want;
+    $('#f_list').value = listPrice(want, fee) === res.price ? '' : res.price;
+  }
+  updateCalc();
+  var got = [res.name ? '상품명' : null, res.price !== null ? '가격 ' + won(res.price) : null, res.kind ? '구성' : null, res.series ? '시리즈' : null, res.qty ? '수량' : null].filter(Boolean);
+  var dup = findDup(res.name);
+  msg.className = 'hint';
+  msg.textContent = '채웠어요: ' + got.join(', ') + '. 내용을 확인하고 추가를 누르세요.' + (dup ? ' ⚠ 시트에 비슷한 상품이 있어요: ' + dup.name : '');
+  if (dup) msg.className = 'hint bad';
 }
 
 /* ---------- 액션 ---------- */
@@ -305,6 +366,7 @@ document.addEventListener('click', function (ev) {
     if (a === 'refresh') refresh();
     else if (a === 'add') openAdd();
     else if (a === 'close') closeModal();
+    else if (a === 'doParse') doParse();
     else if (a === 'doAdd') doAdd(act);
     else if (a === 'doEdit') doEdit(act, n);
     else if (a === 'openSell') openSell(n);
