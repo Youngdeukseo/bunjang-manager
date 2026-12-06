@@ -1,0 +1,6 @@
+{
+  "appId": "com.bunjang.manager",
+  "appName": "번개 판매관리",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

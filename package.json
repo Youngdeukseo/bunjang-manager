@@ -1,0 +1,16 @@
+{
+  "name": "bunjang-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "번개 판매관리 - 구글 시트 연동 웹/안드로이드 앱",
+  "scripts": {
+    "test": "node test/gas.test.js"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}
