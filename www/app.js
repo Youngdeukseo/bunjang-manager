@@ -403,6 +403,7 @@ function checkSharedListing() {
   if (c) { state.rows = c.rows || []; state.meta = c.meta || state.meta; state.at = c.at; state.sheet = c.sheet; }
   render();
   if (cfg().url) refresh();
-  if (window.BunjangShareInbox) { checkSharedListing(); setInterval(checkSharedListing, 1000); }
+  checkSharedListing();
+  if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) setInterval(checkSharedListing, 1000);
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(function () { });
 })();
