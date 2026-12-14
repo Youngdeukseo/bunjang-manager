@@ -7,8 +7,8 @@ android {
         applicationId "com.bunjang.manager"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode (System.getenv("GITHUB_RUN_NUMBER") ? Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER")) + 1 : 1)
+        versionName "1.0." + versionCode
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,7 +16,23 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        stable {
+            if (System.getenv("BUNJANG_KEYSTORE_PATH")) {
+                storeFile file(System.getenv("BUNJANG_KEYSTORE_PATH"))
+                storePassword System.getenv("BUNJANG_KEYSTORE_PASSWORD")
+                keyAlias "bunjang"
+                keyPassword System.getenv("BUNJANG_KEYSTORE_PASSWORD")
+                storeType "PKCS12"
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (System.getenv("BUNJANG_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.stable
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
