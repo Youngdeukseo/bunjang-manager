@@ -31,13 +31,13 @@ jobs:
           raw = os.environ.get('SIGNING_BUNDLE', '')
           if not raw:
               raise SystemExit('Missing BUNJANG_SIGNING_BUNDLE repository secret')
-          bundle = json.loads(raw)
-          password = bundle['password']
+          bundle = json.loads(raw, strict=False)
+          password = bundle['password'].strip()
           if not password.isalnum():
               raise SystemExit('Invalid signing password format')
           print('::add-mask::' + password)
           key = pathlib.Path(os.environ['RUNNER_TEMP']) / 'bunjang-signing.p12'
-          key.write_bytes(base64.b64decode(bundle['keystore'], validate=True))
+          key.write_bytes(base64.b64decode(''.join(bundle['keystore'].split()), validate=True))
           key.chmod(0o600)
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               f.write('BUNJANG_KEYSTORE_PATH=' + str(key) + '\n')
