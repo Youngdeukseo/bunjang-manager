@@ -273,7 +273,7 @@ function parseListing(text) {
   for (i = 0; i < lines.length && i < 12; i++) {
     m = lines[i].match(priceRe);
     if (m && price === null) { price = Number(m[1].replace(/,/g, '')); continue; }
-    if (!title && !m && !noise.test(lines[i]) && lines[i].length >= 2) title = lines[i];
+    if (!title && !m && !/^https?:\/\//i.test(lines[i]) && !noise.test(lines[i]) && lines[i].length >= 2) title = lines[i];
   }
   if (price === null) { m = String(text).match(/(\d{1,3}(?:,\d{3})+)\s*원/); if (m) price = Number(m[1].replace(/,/g, '')); }
   title = title.replace(/\s+/g, ' ');
@@ -385,10 +385,25 @@ window.addEventListener('online', function () { refresh(); });
 document.addEventListener('visibilitychange', function () { if (!document.hidden && cfg().url && (!state.at || Date.now() - state.at > 60000)) refresh(); });
 
 /* ---------- 시작 ---------- */
+// Native Android share inbox. Never save an imported listing without confirmation.
+function checkSharedListing() {
+  if (!window.BunjangShareInbox || !cfg().url || state.busy || !$('#modal').hidden) return;
+  var shared;
+  try { shared = window.BunjangShareInbox.take(); } catch (e) { return; }
+  if (!shared) return;
+  openAdd();
+  $('#p_text').value = shared;
+  doParse();
+  var link = shared.match(/https?:\/\/[^\s]+/i);
+  if (link && $('#f_memo')) $('#f_memo').value = link[0];
+  if (!$('#f_name').value) $('#pmsg').textContent = '상품 링크를 받았어요. 상품명과 가격을 직접 확인해 입력하세요.';
+}
 (function init() {
   var c = load(CACHE_KEY);
   if (c) { state.rows = c.rows || []; state.meta = c.meta || state.meta; state.at = c.at; state.sheet = c.sheet; }
   render();
   if (cfg().url) refresh();
+  checkSharedListing();
+  if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) setInterval(checkSharedListing, 1000);
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(function () { });
 })();
