@@ -158,9 +158,9 @@ public class MainActivity extends BridgeActivity {
                 lookupTrace += " · url 구조: " + n.getScheme() + "://" + n.getHost() + n.getPath();
                 if (n.isHierarchical()) {
                     lookupTrace += " · 내부 키: " + n.getQueryParameterNames();
-                    String t = n.getQueryParameter("type"), v = n.getQueryParameter("val");
+                    String t = n.getQueryParameter("type"), gotoValue = n.getQueryParameter("val");
                     if (t != null && t.matches("[A-Za-z0-9_-]{1,40}")) lookupTrace += " · type=" + t;
-                    if (v != null) lookupTrace += " · val=" + (v.matches("[0-9]{5,15}") ? v : "문자(" + v.length() + ")");
+                    if (gotoValue != null) lookupTrace += " · val=" + (gotoValue.matches("[0-9]{5,15}") ? gotoValue : "문자(" + gotoValue.length() + ")");
                     for (String key : new String[]{"https_deeplink","airbridge_deeplink"}) {
                         String link = n.getQueryParameter(key);
                         if (link != null) {
