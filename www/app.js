@@ -177,15 +177,19 @@ function val(id) { var e = $('#' + id); return e ? e.value : ''; }
 function calcBox(wantId) {
   return '<div class="calc" id="calc"></div>';
 }
+function counterpartPrice(value, fee, fromGross) {
+  if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(fee) || fee < 0 || fee >= 1) return null;
+  return fromGross ? Math.round(value * (1-fee)) : Math.ceil(value / (1-fee) - 1e-9);
+}
 function updateCalc() {
   var el = $('#calc'); if (!el) return;
-  var want = parsePrice(val('f_want')), fee = state.meta.fee;
-  if (!want || isNaN(want)) { el.innerHTML = '<span class="hint">희망 실수령액을 넣으면 등록가가 계산돼요 (예: 2.3 → 23,000원)</span>'; return; }
-  var lp = listPrice(want, fee), ov = parsePrice(val('f_list'));
-  var p = ov && !isNaN(ov) ? ov : lp;
-  el.innerHTML = '<div class="line"><span>희망 실수령액</span><span>' + won(want) + '</span></div>' +
-    '<div class="line"><span>수수료 ' + (fee * 100) + '% 반영 등록가 (천원 올림)</span><b>' + won(lp) + '</b></div>' +
-    '<div class="line big"><span>그 가격에 팔면 정산</span><span>' + won(settleOf(p, fee)) + '</span></div>';
+  var want = parsePrice(val('f_want')), fee = state.meta.fee, gross = parsePrice(val('f_list'));
+  if (!(gross > 0) && want > 0) gross = counterpartPrice(want,fee,false);
+  if (!(gross > 0)) { el.innerHTML = '<span class="hint">판매가격 또는 희망 실수령액 중 하나를 입력하세요.</span>'; return; }
+  var net = counterpartPrice(gross,fee,true);
+  el.innerHTML = '<div class="line"><span>판매가격</span><b>' + won(gross) + '</b></div>' +
+    '<div class="line"><span>수수료 ' + (fee * 100) + '%</span><span>' + won(gross-net) + '</span></div>' +
+    '<div class="line big"><span>예상 실수령액</span><b>' + won(net) + '</b></div>';
 }
 function formItem(r) {
   r = r || {};
@@ -194,7 +198,7 @@ function formItem(r) {
     '<div class="grid2"><div class="field"><label>상태</label><select id="f_status">' + opt(STATUSES, r.status || '판매중') + '</select></div>' +
     '<div class="field"><label>구성</label><select id="f_kind">' + opt(KINDS, r.kind, '선택 안 함') + '</select></div></div>' +
     '<div class="grid2"><div class="field"><label>희망 실수령액</label><input id="f_want" inputmode="decimal" value="' + (has(r.want) ? r.want : '') + '" placeholder="2.3 = 23,000"></div>' +
-    '<div class="field"><label>등록가 직접 지정 (선택)</label><input id="f_list" inputmode="decimal" value="' + (r.listOverride ? r.list : '') + '" placeholder="자동 계산"></div></div>' + calcBox() +
+    '<div class="field"><label>판매가격 (등록가)</label><input id="f_list" inputmode="decimal" value="' + (has(r.list) ? r.list : '') + '" placeholder="자동 계산"></div></div>' + calcBox() +
     '<div class="grid2"><div class="field"><label>매입가</label><input id="f_cost" inputmode="decimal" value="' + (has(r.cost) ? r.cost : '') + '"></div>' +
     '<div class="field"><label>수량</label><input id="f_qty" inputmode="numeric" value="' + (has(r.qty) ? r.qty : '') + '"></div></div>' +
     '<div class="grid2"><div class="field"><label>시리즈</label><input id="f_series" value="' + esc(r.series || '') + '"></div>' +
@@ -210,7 +214,7 @@ function readItem(isNew) {
   [want, cost, ov, qty].forEach(function (x) { if (x !== null && isNaN(x)) throw new Error('숫자 입력을 확인하세요'); });
   if (!f.name) throw new Error('상품명을 입력하세요');
   f.want = want === null ? '' : want; f.cost = cost === null ? '' : cost; f.qty = qty === null ? '' : qty;
-  if (ov !== null) f.list = ov; else if (!isNew) f.list = '';
+  if (ov !== null) f.list = ov; else if (want > 0) f.list = counterpartPrice(want,state.meta.fee,false); else if (!isNew) f.list = '';
   return f;
 }
 function openAdd() {
@@ -219,7 +223,16 @@ function openAdd() {
     '<button class="btn ghost block" data-act="doParse">자동 채우기</button><div id="pmsg" class="hint"></div><button class="btn ghost block" data-act="pickScreenshot">스크린샷 선택 · 자동 인식</button><div id="lookupdiag" class="hint"></div></div>' + formItem() + '<div class="actions"><button class="btn gray" data-act="close">취소</button><button class="btn" data-act="doAdd">추가</button></div>');
   bindCalc(); updateCalc();
 }
-function bindCalc() { ['f_want', 'f_list'].forEach(function (id) { var e = $('#' + id); if (e) e.addEventListener('input', updateCalc); }); }
+function bindCalc() {
+  ['f_want','f_list'].forEach(function(id) {
+    var e=$('#'+id); if(!e)return;
+    e.addEventListener('input',function(){
+      var v=counterpartPrice(parsePrice(e.value),state.meta.fee,id==='f_list');
+      $('#'+(id==='f_list'?'f_want':'f_list')).value=v===null?'':v;
+      updateCalc();
+    });
+  });
+}
 function findRow(n) { return state.rows.filter(function (r) { return r.row === n; })[0]; }
 var deleteSnapshot = null;
 function openEdit(n) {
@@ -306,7 +319,7 @@ function doParse() {
   if (res.price !== null) {
     var want = Math.round(res.price * (1 - fee));
     $('#f_want').value = want;
-    $('#f_list').value = listPrice(want, fee) === res.price ? '' : res.price;
+    $('#f_list').value = res.price;
   }
   updateCalc();
   var got = [res.name ? '상품명' : null, res.price !== null ? '가격 ' + won(res.price) : null, res.kind ? '구성' : null, res.series ? '시리즈' : null, res.qty ? '수량' : null].filter(Boolean);
@@ -418,11 +431,12 @@ function parseScreenshot(result) {
   var exclude = /배송비|택배비|반값|편의점|적립|포인트|결제혜택|카드혜택|할인|쿠폰|가격제안|가격 제안|안전결제|번개페이|번개톡|구매하기|조회|찜한|시간 전|일 전|판매중|판매완료|예약중|상품수정|상품 수정|끌어올리기|상세정보|상점정보|비슷한 상품|공유|상품상태|카테고리/;
   var boundary = lines.findIndex(function(l){return /결제\s*혜택|삼성카드\s*혜택|상세\s*정보|상점\s*정보|상품\s*상태|카테고리|찜한 사람/.test(l.text);});
   var candidates = [];
+  var explicitPrices = lines.filter(function(l){return !exclude.test(l.text);}).map(function(l){var m=l.text.match(/^[■▪●•\s]*가격\s*[:：]\s*(\d{1,3}(?:,\d{3})+|\d+)\s*원\s*$/);return m?Number(m[1].replace(/,/g,'')):null;}).filter(function(p){return p>=100&&p<=100000000;});
   lines.forEach(function(l,i){
     if(boundary>=0 && i>=boundary) return;
     if(exclude.test(l.text)) return;
-    var repaired = l.text.replace(/^(\d{1,3}(?:,\d{3})+)\s*2!$/, '$1원');
-    var m=repaired.match(/^(?:판매\s*가격\s*[:：]?\s*|가격\s*[:：]?\s*)?(?:[₩￦]\s*)?(\d[\d,\s]*)(?:\s*원)?$/);
+    var repaired = l.text.replace(/^(\d{1,3}(?:,\d{3})+)\s*2!?$/, '$1원');
+    var m=repaired.match(/^(?:판매\s*가격\s*[:：]?\s*|가격\s*[:：]?\s*)?(?:[₩￦]\s*)?(\d{1,3}(?:,\d{3})+|\d+)(?:\s*원)?$/);
     if(!m) return;
     var digits=m[1].replace(/\D/g,''), p=Number(digits);
     if(!Number.isSafeInteger(p)||p<100||p>100000000) return;
@@ -430,7 +444,8 @@ function parseScreenshot(result) {
     var nearTitle=lines.slice(Math.max(0,i-3),i).some(function(t){return /[가-힣A-Za-z]/.test(t.text)&&!exclude.test(t.text)&&t.text.length>=5&&l.y-t.y<=Math.max(120,(l.h||20)*6);});
     if(!currency && !(comma&&nearTitle)) return;
     if(repaired!==l.text && !nearTitle) return;
-    candidates.push({line:l,index:i,price:p,score:(currency?25:0)+(nearTitle?35:0)+(l.h||0)*2+(comma?5:0)});
+    if(explicitPrices.length && explicitPrices.indexOf(p)<0 && explicitPrices.some(function(v){return Math.abs(v-p)<=2;})) p=explicitPrices.find(function(v){return Math.abs(v-p)<=2;});
+    candidates.push({line:l,index:i,price:p,score:(explicitPrices.indexOf(p)>=0?60:0)+(currency?25:0)+(nearTitle?35:0)+(l.h||0)*2+(comma?5:0)});
   });
   candidates.sort(function(a,b){return b.score-a.score||a.index-b.index;});
   var best=candidates[0], title=[];
@@ -450,7 +465,7 @@ function parseScreenshot(result) {
     if(!q&&/^수량\s*[:：]?$/.test(lines[k].text)&&lines[k+1]&&Math.abs(lines[k+1].y-lines[k].y)<=Math.max(40,(lines[k].h||20)*2)) q=lines[k+1].text.match(/^(\d+)\s*개$/);
     if(q&&Number(q[1])>0&&Number(q[1])<=9999){qty=Number(q[1]);break;}
   }
-  return {name:title.join(' '),price:best?best.price:null,qty:qty};
+  return {name:title.join(' '),price:best?best.price:(new Set(explicitPrices).size===1?explicitPrices[0]:null),qty:qty};
 }
 function checkSharedListing() {
   var bridge = window.BunjangShareInbox;
