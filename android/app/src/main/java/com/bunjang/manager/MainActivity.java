@@ -3,6 +3,12 @@ package com.bunjang.manager;
 import android.content.Intent;
 import android.os.Bundle;
 import android.app.Dialog;
+import android.graphics.Color;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Button;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceResponse;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,7 +46,29 @@ public class MainActivity extends BridgeActivity {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
+        web.setBackgroundColor(Color.WHITE);
+        final TextView info = new TextView(this);
+        info.setText("번개장터 상품 페이지 조회 중…");
+        info.setTextColor(Color.BLACK);
+        info.setPadding(24,24,24,24);
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                info.setText("상품 가격 확인 중…");
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame() && lookupDialog == dialog) {
+                    JSONObject result = new JSONObject();
+                    try { result.put("error", "페이지 접속 실패 (" + error.getErrorCode() + ")"); } catch (Exception ignored) {}
+                    finishLookup(id, result);
+                }
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse error) {
+                if (request.isForMainFrame() && lookupDialog == dialog) {
+                    JSONObject result = new JSONObject();
+                    try { result.put("error", "페이지 응답 오류 (" + error.getStatusCode() + ")"); } catch (Exception ignored) {}
+                    finishLookup(id, result);
+                }
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !allowed(request.getUrl().toString());
             }
@@ -49,7 +77,16 @@ public class MainActivity extends BridgeActivity {
             }
         });
         dialog.setTitle("번개장터 상품 가격 조회");
-        dialog.setContentView(web);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(Color.WHITE);
+        panel.addView(info);
+        Button cancel = new Button(this);
+        cancel.setText("조회 취소 · 직접 입력");
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        panel.addView(cancel);
+        panel.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        dialog.setContentView(panel);
         dialog.setOnDismissListener(d -> {
             if (lookupDialog == dialog) lookupDialog = null;
             web.stopLoading(); web.destroy();
@@ -66,7 +103,11 @@ public class MainActivity extends BridgeActivity {
             int tries = 0;
             @Override public void run() {
                 if (lookupDialog != dialog || !dialog.isShowing()) return;
-                if (++tries > 12) { finishLookup(id, new JSONObject()); return; }
+                if (++tries > 8) {
+                    JSONObject result = new JSONObject();
+                    try { result.put("error", "상품 페이지에서 가격을 찾지 못했거나 연결 시간이 초과됐어요"); } catch (Exception ignored) {}
+                    finishLookup(id, result); return;
+                }
                 if (!allowed(web.getUrl() == null ? "" : web.getUrl())) { handler.postDelayed(this, 1500); return; }
                 web.evaluateJavascript(EXTRACT, value -> {
                     if (lookupDialog != dialog) return;
