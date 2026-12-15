@@ -216,7 +216,7 @@ function readItem(isNew) {
 function openAdd() {
   openModal('<h3>상품 추가</h3>' +
     '<div class="panel"><div class="field"><label>번개장터 글 붙여넣기 (선택)</label><textarea id="p_text" placeholder="번개장터에서 상품 제목·가격이 보이는 글을 복사해 붙여넣으세요"></textarea></div>' +
-    '<button class="btn ghost block" data-act="doParse">자동 채우기</button><div id="pmsg" class="hint"></div></div>' + formItem() + '<div class="actions"><button class="btn gray" data-act="close">취소</button><button class="btn" data-act="doAdd">추가</button></div>');
+    '<button class="btn ghost block" data-act="doParse">자동 채우기</button><div id="pmsg" class="hint"></div><div class="field"><label>번개장터 상품 링크</label><input id="p_url" type="url" placeholder="https://m.bunjang.co.kr/products/…"></div><button class="btn ghost block" data-act="lookupPrice">링크로 가격 조회</button><div id="lookupdiag" class="hint"></div></div>' + formItem() + '<div class="actions"><button class="btn gray" data-act="close">취소</button><button class="btn" data-act="doAdd">추가</button></div>');
   bindCalc(); updateCalc();
 }
 function bindCalc() { ['f_want', 'f_list'].forEach(function (id) { var e = $('#' + id); if (e) e.addEventListener('input', updateCalc); }); }
@@ -384,7 +384,8 @@ document.addEventListener('click', function (ev) {
     if (a === 'refresh') refresh();
     else if (a === 'add') openAdd();
     else if (a === 'close') closeModal();
-    else if (a === 'doParse') doParse();
+    else if (a === 'doParse') { doParse(); if (extractProductLink(val('p_url')) || extractProductLink(val('p_text'))) startFormLookup(); }
+    else if (a === 'lookupPrice') startFormLookup();
     else if (a === 'doAdd') doAdd(act);
     else if (a === 'doEdit') doEdit(act, n);
     else if (a === 'doDelete') doDelete(act, n);
@@ -428,7 +429,7 @@ function pollListingLookup() {
     pending.msg.textContent = (result.error || '상품 페이지에서 가격을 확인하지 못했어요.') + ' 실제 판매가격을 입력하세요.';
     return;
   }
-  if ($('#f_list').value || $('#f_want').value || ($('#sharedPrice') && $('#sharedPrice').value)) return;
+  if ($('#f_list').value || $('#f_want').value) { lookupNote('조회 가격: ' + won(p) + ' (기존 입력값 유지)'); return; }
   if (!$('#f_name').value && result.name) $('#f_name').value = result.name;
   if ($('#sharedPrice')) $('#sharedPrice').value = p;
   $('#f_list').value = p;
@@ -438,43 +439,43 @@ function pollListingLookup() {
   pending.msg.className = 'hint';
   pending.msg.textContent = '상품 페이지에서 가격 ' + won(p) + '을 읽었어요. 확인 후 추가하세요.';
 }
+function extractProductLink(text) {
+  var match = String(text || '').match(/https:\/\/(?:go\.bgzt\.shop|go\.bgzt\.link|bunjang\.airbridge\.io|(?:m\.|www\.)?bunjang\.co\.kr)\/[^\s<>"']+/i);
+  if (!match) return '';
+  try {
+    var u = new URL(match[0]);
+    if (/^(?:m\.|www\.)?bunjang\.co\.kr$/.test(u.hostname) && /^\/products\/\d+\/?$/.test(u.pathname)) return 'https://m.bunjang.co.kr' + u.pathname.replace(/\/$/, '');
+    return u.href;
+  } catch (_) { return ''; }
+}
+function startFormLookup() {
+  var msg = $('#pmsg');
+  if (!msg) return;
+  var link = extractProductLink(val('p_url')) || extractProductLink(val('p_text')) || extractProductLink(val('f_memo'));
+  if (!link) { lookupNote('번개장터 상품 URL을 입력하세요.'); return; }
+  $('#p_url').value = link;
+  if (!val('f_memo') || extractProductLink(val('f_memo'))) $('#f_memo').value = link;
+  if (!window.BunjangShareInbox || !window.BunjangShareInbox.lookup) { lookupNote('Android 앱의 가격 조회 기능이 필요합니다.'); return; }
+  if (activeLookup && activeLookup.msg === msg && activeLookup.link === link) return;
+  activeLookup = { id: String(Date.now()) + '-' + String(++lookupSeq), msg: msg, link: link, started: Date.now() };
+  msg.className = 'hint';
+  msg.textContent = '상품 페이지에서 판매가격을 조회하고 있어요.';
+  lookupNote('조회 시작: ' + link);
+  try { window.BunjangShareInbox.lookup(activeLookup.id, link); }
+  catch (_) { activeLookup = null; lookupNote('Android 조회 호출 실패. 직접 입력하세요.'); }
+}
 function checkSharedListing() {
   pollListingLookup();
   if (!window.BunjangShareInbox || !cfg().url || state.busy || !$('#modal').hidden) return;
   var shared;
-  try { shared = window.BunjangShareInbox.take(); } catch (e) { return; }
+  try { shared = window.BunjangShareInbox.take(); } catch (_) { return; }
   if (!shared) return;
   openAdd();
   $('#p_text').value = shared;
+  var link = extractProductLink(shared);
+  if (link) { $('#p_url').value = link; $('#f_memo').value = link; }
   doParse();
-  var link = shared.match(/https?:\/\/[^\s]+/i);
-  if (link && $('#f_memo')) $('#f_memo').value = link[0];
-  if (!$('#f_name').value) $('#pmsg').textContent = '상품 링크를 받았어요. 상품명을 입력하세요.';
-  if (!$('#f_want').value && !$('#f_list').value) {
-    var msg = $('#pmsg');
-    msg.className = 'hint bad';
-    msg.textContent = '공유 내용에 판매가격이 없어요. 실제 판매가격을 아래에 입력하세요.';
-    var quick = document.createElement('div');
-    quick.className = 'field';
-    quick.innerHTML = '<label>번개장터 실제 판매가격 (원)</label><input id="sharedPrice" inputmode="numeric" placeholder="예: 20000">';
-    msg.after(quick);
-    var diag = document.createElement('div'); diag.id = 'lookupdiag'; diag.className = 'hint'; diag.textContent = '조회 진단: 공유 링크 확인 중'; quick.after(diag);
-    $('#sharedPrice').addEventListener('input', function () {
-      var p = parsePrice(this.value);
-      if (p > 0) {
-        $('#f_list').value = p;
-        $('#f_want').value = Math.round(p * (1 - state.meta.fee));
-      } else { $('#f_list').value = ''; $('#f_want').value = ''; }
-      updateCalc();
-    });
-    if (link && /^https:\/\/(?:go\.bgzt\.shop|go\.bgzt\.link|(?:m\.|www\.)?bunjang\.co\.kr)\//i.test(link[0]) && window.BunjangShareInbox.lookup) {
-      activeLookup = { id: String(Date.now()) + '-' + String(++lookupSeq), msg: msg, link: link[0], started: Date.now() };
-      msg.className = 'hint';
-      msg.textContent = '상품 페이지에서 판매가격을 조회하고 있어요.';
-      try { window.BunjangShareInbox.lookup(activeLookup.id, link[0]); }
-      catch (_) { activeLookup = null; msg.textContent = '가격 조회를 시작하지 못했어요. 직접 입력하세요.'; lookupNote('조회 진단: Android 호출 실패'); }
-    } else { lookupNote('조회 진단: ' + (!link ? '공유 링크 없음' : !window.BunjangShareInbox.lookup ? 'Android 조회 기능 없음' : '지원하지 않는 링크')); }
-  }
+  if (link && !val('f_want') && !val('f_list')) startFormLookup();
 }
 (function init() {
   var c = load(CACHE_KEY);
