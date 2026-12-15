@@ -216,7 +216,7 @@ function readItem(isNew) {
 function openAdd() {
   openModal('<h3>상품 추가</h3>' +
     '<div class="panel"><div class="field"><label>번개장터 글 붙여넣기 (선택)</label><textarea id="p_text" placeholder="번개장터에서 상품 제목·가격이 보이는 글을 복사해 붙여넣으세요"></textarea></div>' +
-    '<button class="btn ghost block" data-act="doParse">자동 채우기</button><div id="pmsg" class="hint"></div><div class="field"><label>번개장터 상품 링크</label><input id="p_url" type="url" placeholder="https://m.bunjang.co.kr/products/…"></div><button class="btn ghost block" data-act="lookupPrice">링크로 가격 조회</button><div id="lookupdiag" class="hint"></div></div>' + formItem() + '<div class="actions"><button class="btn gray" data-act="close">취소</button><button class="btn" data-act="doAdd">추가</button></div>');
+    '<button class="btn ghost block" data-act="doParse">자동 채우기</button><div id="pmsg" class="hint"></div><button class="btn ghost block" data-act="pickScreenshot">스크린샷 선택 · 자동 인식</button><div id="lookupdiag" class="hint"></div></div>' + formItem() + '<div class="actions"><button class="btn gray" data-act="close">취소</button><button class="btn" data-act="doAdd">추가</button></div>');
   bindCalc(); updateCalc();
 }
 function bindCalc() { ['f_want', 'f_list'].forEach(function (id) { var e = $('#' + id); if (e) e.addEventListener('input', updateCalc); }); }
@@ -384,8 +384,8 @@ document.addEventListener('click', function (ev) {
     if (a === 'refresh') refresh();
     else if (a === 'add') openAdd();
     else if (a === 'close') closeModal();
-    else if (a === 'doParse') { doParse(); if (extractProductLink(val('p_url')) || extractProductLink(val('p_text'))) startFormLookup(); }
-    else if (a === 'lookupPrice') startFormLookup();
+    else if (a === 'doParse') doParse();
+    else if (a === 'pickScreenshot') pickScreenshot();
     else if (a === 'doAdd') doAdd(act);
     else if (a === 'doEdit') doEdit(act, n);
     else if (a === 'doDelete') doDelete(act, n);
@@ -406,76 +406,55 @@ document.addEventListener('visibilitychange', function () { if (!document.hidden
 
 /* ---------- 시작 ---------- */
 // Native Android share inbox. Never save an imported listing without confirmation.
-var lookupSeq = 0, activeLookup = null;
-function lookupNote(text) { var e = $('#lookupdiag'); if (e) e.textContent = text; }
-function pollListingLookup() {
-  if (!window.BunjangShareInbox || !window.BunjangShareInbox.takeLookup) return;
-  if (activeLookup && $('#pmsg') === activeLookup.msg) {
-    try { if (window.BunjangShareInbox.lookupStatus) lookupNote('조회 진단: ' + window.BunjangShareInbox.lookupStatus()); } catch (_) {}
-    if (Date.now() - activeLookup.started > 30000) { lookupNote('조회 진단: 응답 전달 시간 초과. 가격 직접 입력 가능'); activeLookup = null; }
-  }
-  var raw;
-  try { raw = window.BunjangShareInbox.takeLookup(); } catch (_) { return; }
-  if (!raw) return;
-  var result; try { result = JSON.parse(raw); } catch (_) { return; }
-  var pending = activeLookup;
-  if (!pending || String(result.id) !== pending.id) return;
-  activeLookup = null;
-  if ($('#pmsg') !== pending.msg || $('#modal').hidden) return;
-  lookupNote('조회 결과: ' + (result.trace || '응답 수신') + (result.error ? ' / ' + result.error : ''));
-  var p = Number(result.price);
-  if (!Number.isSafeInteger(p) || p <= 0) {
-    pending.msg.className = 'hint bad';
-    pending.msg.textContent = (result.error || '상품 페이지에서 가격을 확인하지 못했어요.') + ' 실제 판매가격을 입력하세요.';
-    return;
-  }
-  if ($('#f_list').value || $('#f_want').value) { lookupNote('조회 가격: ' + won(p) + ' (기존 입력값 유지)'); return; }
-  if (!$('#f_name').value && result.name) $('#f_name').value = result.name;
-  if ($('#sharedPrice')) $('#sharedPrice').value = p;
-  $('#f_list').value = p;
-  $('#f_want').value = Math.round(p * (1 - state.meta.fee));
-  if (result.url && $('#f_memo').value === pending.link) $('#f_memo').value = result.url;
-  updateCalc();
-  pending.msg.className = 'hint';
-  pending.msg.textContent = '상품 페이지에서 가격 ' + won(p) + '을 읽었어요. 확인 후 추가하세요.';
+var screenshotTarget = null;
+function pickScreenshot() {
+  if (!window.BunjangShareInbox || !window.BunjangShareInbox.pickImage) return toast('Android 앱에서 스크린샷을 선택하세요.');
+  screenshotTarget = $('#pmsg');
+  window.BunjangShareInbox.pickImage();
 }
-function extractProductLink(text) {
-  var match = String(text || '').match(/https:\/\/(?:go\.bgzt\.shop|go\.bgzt\.link|bunjang\.airbridge\.io|(?:m\.|www\.)?bunjang\.co\.kr)\/[^\s<>"']+/i);
-  if (!match) return '';
-  try {
-    var u = new URL(match[0]);
-    if (/^(?:m\.|www\.)?bunjang\.co\.kr$/.test(u.hostname) && /^\/products\/\d+\/?$/.test(u.pathname)) return 'https://m.bunjang.co.kr' + u.pathname.replace(/\/$/, '');
-    return u.href;
-  } catch (_) { return ''; }
-}
-function startFormLookup() {
-  var msg = $('#pmsg');
-  if (!msg) return;
-  var link = extractProductLink(val('p_url')) || extractProductLink(val('p_text')) || extractProductLink(val('f_memo'));
-  if (!link) { lookupNote('번개장터 상품 URL을 입력하세요.'); return; }
-  $('#p_url').value = link;
-  if (!val('f_memo') || extractProductLink(val('f_memo'))) $('#f_memo').value = link;
-  if (!window.BunjangShareInbox || !window.BunjangShareInbox.lookup) { lookupNote('Android 앱의 가격 조회 기능이 필요합니다.'); return; }
-  if (activeLookup && activeLookup.msg === msg && activeLookup.link === link) return;
-  activeLookup = { id: String(Date.now()) + '-' + String(++lookupSeq), msg: msg, link: link, started: Date.now() };
-  msg.className = 'hint';
-  msg.textContent = '상품 페이지에서 판매가격을 조회하고 있어요.';
-  lookupNote('조회 시작: ' + link);
-  try { window.BunjangShareInbox.lookup(activeLookup.id, link); }
-  catch (_) { activeLookup = null; lookupNote('Android 조회 호출 실패. 직접 입력하세요.'); }
+function parseScreenshot(result) {
+  var lines = (result.lines || []).slice().sort(function(a,b){return (a.y||0)-(b.y||0)||(a.x||0)-(b.x||0);});
+  var prices = lines.filter(function(l){return /^\s*(?:[₩￦]\s*)?\d[\d,]*\s*원\s*$/.test(l.text) && Number(l.text.replace(/\D/g,'')) > 0;});
+  prices.sort(function(a,b){return (b.h||0)-(a.h||0)||(a.y||0)-(b.y||0);});
+  var p = prices[0], title = '';
+  if (p) {
+    var near = lines.filter(function(l){return l!==p && Math.abs(l.y-p.y)<Math.max(120,(p.h||30)*5) && !/^\s*[\d,.\s%원]+$/.test(l.text) && !/배송비|안전결제|번개페이|번개톡|구매하기|가격제안|조회|찜|시간 전|일 전|판매중|판매완료|예약중|상품수정|상품 수정|끌어올리기|^\s*\d+\s*\/\s*\d+\s*$/.test(l.text) && l.text.trim().length>=5;});
+    near.sort(function(a,b){return Math.abs(a.y-p.y)-Math.abs(b.y-p.y);});
+    if (near.length) title=near[0].text.trim();
+  }
+  return {name:title,price:p?Number(p.text.replace(/\D/g,'')):null};
 }
 function checkSharedListing() {
-  pollListingLookup();
-  if (!window.BunjangShareInbox || !cfg().url || state.busy || !$('#modal').hidden) return;
-  var shared;
-  try { shared = window.BunjangShareInbox.take(); } catch (_) { return; }
-  if (!shared) return;
-  openAdd();
-  $('#p_text').value = shared;
-  var link = extractProductLink(shared);
-  if (link) { $('#p_url').value = link; $('#f_memo').value = link; }
-  doParse();
-  if (link && !val('f_want') && !val('f_list')) startFormLookup();
+  var bridge = window.BunjangShareInbox;
+  if (!bridge || !cfg().url || state.busy) return;
+  var msg = $('#pmsg'), scanning = bridge.isScanning && bridge.isScanning();
+  if (scanning && screenshotTarget === msg && msg) msg.textContent='스크린샷 문자 인식 중…';
+  if (bridge.takeOcr && ($('#modal').hidden || (msg && screenshotTarget===msg))) {
+    var raw=bridge.takeOcr();
+    if (raw) {
+      if ($('#modal').hidden) openAdd();
+      screenshotTarget=null;
+      msg=$('#pmsg');
+      var result; try {result=JSON.parse(raw);} catch(_){result={error:'인식 결과 오류'};}
+      if(result.error){msg.textContent=result.error+'. 직접 입력하세요.';return;}
+      var parsed=parseScreenshot(result);
+      $('#p_text').value=result.text||'';
+      if(parsed.name && !val('f_name')) $('#f_name').value=parsed.name;
+      if(parsed.price && !val('f_list') && !val('f_want')){
+        $('#f_list').value=parsed.price;
+        $('#f_want').value=Math.round(parsed.price*(1-state.meta.fee));
+      }
+      updateCalc();
+      msg.textContent='스크린샷 인식 완료. '+(parsed.price?'가격 '+won(parsed.price):'가격 인식 실패')+' · 상품명과 가격을 반드시 확인하고 저장하세요.';
+      return;
+    }
+  }
+  if (!$('#modal').hidden) return;
+  var shared; try{shared=bridge.take();}catch(_){return;}
+  if(!shared)return;
+  openAdd();$('#p_text').value=shared;doParse();
+  var link=shared.match(/https?:\/\/[^\s]+/i);
+  if(link)$('#f_memo').value=link[0];
 }
 (function init() {
   var c = load(CACHE_KEY);
