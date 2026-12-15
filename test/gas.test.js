@@ -11,7 +11,7 @@ const call = (req) => h.call(Object.assign({ token: T }, req));
 
 t('토큰 없으면 거부', () => assert.strictEqual(h.call({ action: 'list' }).error, 'unauthorized'));
 t('틀린 토큰 거부', () => assert.strictEqual(h.call({ token: 'x', action: 'list' }).error, 'unauthorized'));
-t('알 수 없는 동작 거부', () => assert.strictEqual(call({ action: 'delete' }).error, 'unknown action'));
+t('알 수 없는 동작 거부', () => assert.strictEqual(call({ action: 'invalid-action' }).error, 'unknown action'));
 
 let list;
 t('ping: 시트 정보와 4개 상품', () => {
@@ -110,4 +110,15 @@ t('기존 7행 데이터는 한 번도 변하지 않음', () => {
 });
 t('알 수 없는 수식이 시트에 한 번도 생기지 않음', () => assert.deepStrictEqual(h.unknownFormulas, []));
 
+t('삭제: 인증, 변경된 상품 및 헤더 보호, 대상만 제거하고 수식 유지', () => {
+  const before = call({ action: 'list' }).rows;
+  const target = before.find(r => r.row === 11);
+  assert.strictEqual(h.call({ action: 'delete', row: 11, expected: target }).error, 'unauthorized');
+  assert.strictEqual(call({ action: 'delete', row: 6, expected: target }).error, 'conflict');
+  assert.strictEqual(call({ action: 'delete', row: 11, expected: Object.assign({}, target, { name: '다른 상품' }) }).error, 'conflict');
+  assert.ok(call({ action: 'delete', row: 11, expected: target }).ok);
+  assert.deepStrictEqual(call({ action: 'list' }).rows, before.filter(r => r.row !== 11));
+  [4,6,8,9,11,12].forEach(c => assert.ok(h.rawFormula(11,c)));
+  assert.strictEqual(call({ action: 'delete', row: 11, expected: target }).error, 'conflict');
+});
 console.log(`\n${pass} passed`);

@@ -73,6 +73,7 @@ function handle_(req) {
       case 'list': return list_(sh, false);
       case 'add': return add_(sh, req.item || {});
       case 'update': return update_(sh, req);
+      case 'delete': return delete_(sh, req);
       default: throw new Error('unknown action');
     }
   } finally {
@@ -134,6 +135,19 @@ function update_(sh, req) {
   write_(sh, row, fields);
   SpreadsheetApp.flush();
   return { ok: true, item: readRow_(sh, row) };
+}
+
+function delete_(sh, req) {
+  const row = Number(req.row);
+  if (!Number.isInteger(row) || row < FIRST_ROW || row > lastItemRow_(sh)) throw new Error('conflict');
+  const current = readRow_(sh, row);
+  if (!current.name.trim() || !req.expected || typeof req.expected !== 'object') throw new Error('conflict');
+  const keys = Object.keys(current);
+  if (keys.some(function(k) { return !Object.prototype.hasOwnProperty.call(req.expected, k) || req.expected[k] !== current[k]; })) throw new Error('conflict');
+  sh.getRange(row, 1, 1, NCOL).clearContent();
+  setFormulas_(sh, row);
+  SpreadsheetApp.flush();
+  return { ok: true, deleted: row };
 }
 
 /* ───────── 내부 도우미 ───────── */
