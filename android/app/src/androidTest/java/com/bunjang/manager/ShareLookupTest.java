@@ -1,98 +1,95 @@
 package com.bunjang.manager;
 
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.net.Uri;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.json.JSONObject;
-import org.json.JSONTokener;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.reflect.Method;
-import java.lang.reflect.Field;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class ShareLookupTest {
-    @Test public void productRoutes() throws Exception {
-        androidx.test.core.app.ActivityScenario<MainActivity> scenario = androidx.test.core.app.ActivityScenario.launch(MainActivity.class);
+    private void deliver(MainActivity activity, Intent intent) {
         try {
-            scenario.onActivity(activity -> {
-                try {
-                    Method parser = MainActivity.class.getDeclaredMethod("productUrl", String.class, int.class);
-                    parser.setAccessible(true);
-                    String expected = "https://m.bunjang.co.kr/products/457580995";
-                    String[] cases = {
-                        expected,
-                        "intent://details?id=457580995&referrer=share#Intent;scheme=bunjang;end",
-                        "intent://details?id=%2534%2535%2537%2535%2538%2530%2539%2539%2535#Intent;scheme=bunjang;end",
-                        "intent://details?id=unknown&url=https%253A%252F%252Fm.bunjang.co.kr%252Fproducts%252F457580995#Intent;scheme=bunjang;end",
-                        "https://bunjang.airbridge.io/test?deeplink_url=bunjang%3A%2F%2Fdetails%3Fid%3D457580995"
-                    };
-                    for (String input : cases) assertEquals(input, expected, parser.invoke(activity, input, 0));
-                    assertNull(parser.invoke(activity, "https://example.com/products/457580995", 0));
-                    assertNull(parser.invoke(activity, "intent://details?referrer=457580995#Intent;scheme=bunjang;end", 0));
-                } catch (ReflectiveOperationException ex) { throw new AssertionError(ex); }
-            });
-        } finally { scenario.close(); }
+            Method method = MainActivity.class.getDeclaredMethod("captureShare", Intent.class);
+            method.setAccessible(true);
+            method.invoke(activity, intent);
+        } catch (Exception e) { throw new AssertionError(e); }
     }
-
-    @Test public void priceExtractionInRealWebView() throws Exception {
-        Field f = MainActivity.class.getDeclaredField("EXTRACT");
-        f.setAccessible(true);
-        String js = (String) f.get(null);
-        CountDownLatch done = new CountDownLatch(1);
-        AtomicReference<String> result = new AtomicReference<>();
-        AtomicReference<WebView> ref = new AtomicReference<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-            WebView web = new WebView(InstrumentationRegistry.getInstrumentation().getTargetContext());
-            ref.set(web);
-            web.getSettings().setJavaScriptEnabled(true);
-            web.setWebViewClient(new WebViewClient() {
-                @Override public void onPageFinished(WebView view, String url) {
-                    view.evaluateJavascript(js, value -> { result.set(value); done.countDown(); });
-                }
+    @Test public void textShareConsumedOnce() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                MainActivity.ShareInbox inbox = activity.new ShareInbox();
+                Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain");
+                intent.putExtra(Intent.EXTRA_TEXT, "Test product https://m.bunjang.co.kr/products/460952090");
+                deliver(activity, intent);
+                assertTrue(inbox.take().contains("460952090"));
+                assertEquals("", inbox.take());
+                deliver(activity, intent);
+                assertEquals("", inbox.take());
             });
-            web.loadDataWithBaseURL("https://m.bunjang.co.kr/products/457580995",
-                "<html><head><script type='application/ld+json'>{\"@type\":\"Product\",\"name\":\"Test product\",\"offers\":{\"price\":27000,\"priceCurrency\":\"KRW\"}}</script></head><body>Test product</body></html>",
-                "text/html", "UTF-8", null);
-        });
-        try {
-            assertTrue("WebView result timeout", done.await(20, TimeUnit.SECONDS));
-            Object decoded = new JSONTokener(result.get()).nextValue();
-            assertTrue("Missing extracted JSON: " + result.get(), decoded instanceof String);
-            assertEquals(27000, new JSONObject((String) decoded).getInt("price"));
-        } finally {
-            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> { if (ref.get() != null) ref.get().destroy(); });
         }
     }
-    @Test public void liveSharedProductLookup() throws Exception {
-        // Public share link previously supplied by the owner; read only, never save to Sheets.
-        final String link = "https://go.bgzt.link/9jjay5s";
-        androidx.test.core.app.ActivityScenario<MainActivity> scenario = androidx.test.core.app.ActivityScenario.launch(MainActivity.class);
+    @Test public void imageShareRunsRealOcr() throws Exception {
         AtomicReference<MainActivity.ShareInbox> inbox = new AtomicReference<>();
-        try {
+        AtomicReference<File> fixture = new AtomicReference<>();
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
-                MainActivity.ShareInbox bridge = activity.new ShareInbox();
-                inbox.set(bridge);
-                bridge.lookup("live-ci", link);
+                try {
+                    Bitmap bitmap = Bitmap.createBitmap(1000, 400, Bitmap.Config.ARGB_8888);
+                    Canvas canvas = new Canvas(bitmap);
+                    canvas.drawColor(Color.WHITE);
+                    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    paint.setColor(Color.BLACK);
+                    paint.setTextSize(84);
+                    canvas.drawText("Pokemon Card", 40, 120, paint);
+                    canvas.drawText("27,000", 40, 260, paint);
+                    File file = new File(activity.getCacheDir(), "ocr-regression.png");
+                    fixture.set(file);
+                    try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
+                    bitmap.recycle();
+                    Uri uri = androidx.core.content.FileProvider.getUriForFile(activity, activity.getPackageName()+".fileprovider", file);
+                    Intent intent = new Intent(Intent.ACTION_SEND).setType("image/png");
+                    intent.putExtra(Intent.EXTRA_STREAM, uri);
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    inbox.set(activity.new ShareInbox());
+                    deliver(activity, intent);
+                } catch (Exception e) { throw new AssertionError(e); }
             });
             String raw = "";
-            long deadline = android.os.SystemClock.elapsedRealtime() + 40000;
+            long deadline = android.os.SystemClock.elapsedRealtime() + 60000;
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
-                raw = inbox.get().takeLookup();
+                raw = inbox.get().takeOcr();
                 if (!raw.isEmpty()) break;
-                Thread.sleep(500);
+                Thread.sleep(250);
             }
-            assertFalse("Live lookup did not return: " + inbox.get().lookupStatus(), raw.isEmpty());
+            assertFalse("OCR did not return", raw.isEmpty());
             JSONObject result = new JSONObject(raw);
-            assertEquals("live-ci", result.getString("id"));
-            assertTrue("Live lookup failed: " + result.optString("error") + " / " + result.optString("trace"), result.optLong("price") > 0);
-            assertTrue("Missing canonical product URL", result.optString("url").matches("https://(m\\\\.|www\\\\.)?bunjang\\\\.co\\\\.kr/products/[0-9]+/?"));
-            android.util.Log.i("BunjangLiveTest", "Public product lookup passed: price=" + result.getLong("price") + ", url=" + result.getString("url"));
-        } finally { scenario.close(); }
+            assertFalse(result.toString(), result.has("error"));
+            assertTrue(result.toString(), result.getString("text").replaceAll("[^0-9]", "").contains("27000"));
+            assertTrue(result.getJSONArray("lines").length() > 0);
+            assertEquals("", inbox.get().takeOcr());
+            assertFalse(inbox.get().isScanning());
+        } finally { if (fixture.get() != null) fixture.get().delete(); }
+    }
+    @Test public void missingImageReportsError() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                MainActivity.ShareInbox inbox = activity.new ShareInbox();
+                deliver(activity, new Intent(Intent.ACTION_SEND).setType("image/png"));
+                assertTrue(inbox.takeOcr().contains("error"));
+                assertFalse(inbox.isScanning());
+            });
+        }
     }
 }
