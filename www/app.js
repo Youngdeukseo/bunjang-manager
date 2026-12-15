@@ -221,14 +221,16 @@ function openAdd() {
 }
 function bindCalc() { ['f_want', 'f_list'].forEach(function (id) { var e = $('#' + id); if (e) e.addEventListener('input', updateCalc); }); }
 function findRow(n) { return state.rows.filter(function (r) { return r.row === n; })[0]; }
+var deleteSnapshot = null;
 function openEdit(n) {
   var r = findRow(n); if (!r) return;
+  deleteSnapshot = Object.assign({}, r); delete deleteSnapshot.listOverride;
   var auto = has(r.want) ? listPrice(r.want, state.meta.fee) : null;
   r.listOverride = has(r.list) && auto !== r.list;
   var sell = r.status !== '판매완료' ? '<button class="btn blue" data-act="openSell" data-row="' + n + '">판매완료 처리</button>' : '';
   openModal('<h3>상품 수정</h3>' + formItem(r) +
     (r.status === '판매완료' ? '<div class="panel"><div class="tot"><span>판매가</span><b>' + won(has(r.sold) ? r.sold : r.list) + '</b></div><div class="tot"><span>정산 (' + esc(r.method || '-') + ')</span><b>' + won(r.settle) + '</b></div><div class="tot"><span>순이익</span><b>' + sgn(r.profitCash) + '</b></div><button class="btn ghost block" data-act="openSell" data-row="' + n + '">정산 내용 수정</button></div>' : '') +
-    '<div class="actions"><button class="btn gray" data-act="close">닫기</button>' + sell + '<button class="btn" data-act="doEdit" data-row="' + n + '">저장</button></div>');
+    '<div class="actions"><button class="btn gray" data-act="close">닫기</button>' + sell + '<button class="btn" data-act="doEdit" data-row="' + n + '">저장</button></div><button class="btn ghost block" style="color:#b91c1c;margin-top:12px" data-act="doDelete" data-row="' + n + '">상품 삭제</button>');
   bindCalc(); updateCalc();
 }
 function openSell(n) {
@@ -329,6 +331,18 @@ function doAdd(btn) {
   busyBtn(btn, true);
   api('add', { item: f }).then(function () { closeModal(); toast('추가했어요'); state.busy = false; return refresh(); }).catch(handleErr).then(function () { busyBtn(btn, false); });
 }
+function doDelete(btn, n) {
+  var r = deleteSnapshot;
+  if (!r || r.row !== n || btn.disabled) return;
+  if (!window.confirm('「' + r.name + '」 상품을 판매관리표에서 삭제할까요?\\n번개장터 실제 상품은 삭제되지 않습니다.')) return;
+  busyBtn(btn, true);
+  api('delete', { row: n, expected: r }).then(function () {
+    closeModal(); toast('상품을 삭제했어요'); return refresh();
+  }).catch(function(e) {
+    if (e.message === 'unknown action' || e.code === 'unknown action') return toast('Google Apps Script를 새 버전으로 배포해야 삭제할 수 있어요');
+    return handleErr(e);
+  }).then(function () { busyBtn(btn, false); });
+}
 function doEdit(btn, n) {
   var r = findRow(n), f; try { f = readItem(false); } catch (e) { return toast(e.message); }
   busyBtn(btn, true);
@@ -373,6 +387,7 @@ document.addEventListener('click', function (ev) {
     else if (a === 'doParse') doParse();
     else if (a === 'doAdd') doAdd(act);
     else if (a === 'doEdit') doEdit(act, n);
+    else if (a === 'doDelete') doDelete(act, n);
     else if (a === 'openSell') openSell(n);
     else if (a === 'doSell') doSell(act, n);
     else if (a === 'saveCfg') saveCfg(act);
