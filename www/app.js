@@ -421,13 +421,15 @@ function parseScreenshot(result) {
   lines.forEach(function(l,i){
     if(boundary>=0 && i>=boundary) return;
     if(exclude.test(l.text)) return;
-    var m=l.text.match(/^(?:판매\s*가격\s*[:：]?\s*|가격\s*[:：]?\s*)?(?:[₩￦]\s*)?(\d[\d,\s]*)(?:\s*원)?$/);
+    var repaired = l.text.replace(/^(\d{1,3}(?:,\d{3})+)\s*2!$/, '$1원');
+    var m=repaired.match(/^(?:판매\s*가격\s*[:：]?\s*|가격\s*[:：]?\s*)?(?:[₩￦]\s*)?(\d[\d,\s]*)(?:\s*원)?$/);
     if(!m) return;
     var digits=m[1].replace(/\D/g,''), p=Number(digits);
     if(!Number.isSafeInteger(p)||p<100||p>100000000) return;
-    var currency=/원|₩|￦|가격/.test(l.text), comma=/,/.test(l.text);
+    var currency=/원|₩|￦|가격/.test(repaired), comma=/,/.test(l.text);
     var nearTitle=lines.slice(Math.max(0,i-3),i).some(function(t){return /[가-힣A-Za-z]/.test(t.text)&&!exclude.test(t.text)&&t.text.length>=5&&l.y-t.y<=Math.max(120,(l.h||20)*6);});
     if(!currency && !(comma&&nearTitle)) return;
+    if(repaired!==l.text && !nearTitle) return;
     candidates.push({line:l,index:i,price:p,score:(currency?25:0)+(nearTitle?35:0)+(l.h||0)*2+(comma?5:0)});
   });
   candidates.sort(function(a,b){return b.score-a.score||a.index-b.index;});
@@ -464,7 +466,7 @@ function checkSharedListing() {
       var result; try {result=JSON.parse(raw);} catch(_){result={error:'인식 결과 오류'};}
       if(result.error){msg.textContent=result.error+'. 직접 입력하세요.';return;}
       var parsed=parseScreenshot(result);
-      $('#p_text').value=result.text||'';
+      $('#p_text').value=[parsed.name,parsed.price ? '가격: '+won(parsed.price) : '',parsed.qty ? '수량: '+parsed.qty+'개' : ''].filter(Boolean).join('\n');
       if(parsed.name && !val('f_name')) $('#f_name').value=parsed.name;
       if(parsed.qty && !val('f_qty')) $('#f_qty').value=parsed.qty;
       if(parsed.price && !val('f_list') && !val('f_want')){
