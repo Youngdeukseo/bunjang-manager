@@ -419,7 +419,7 @@ function pollListingLookup() {
   var p = Number(result.price);
   if (!Number.isSafeInteger(p) || p <= 0) {
     pending.msg.className = 'hint bad';
-    pending.msg.textContent = '상품 페이지에서 가격을 확인하지 못했어요. 실제 판매가격을 입력하세요.';
+    pending.msg.textContent = (result.error || '상품 페이지에서 가격을 확인하지 못했어요.') + ' 실제 판매가격을 입력하세요.';
     return;
   }
   if ($('#f_list').value || $('#f_want').value || ($('#sharedPrice') && $('#sharedPrice').value)) return;
