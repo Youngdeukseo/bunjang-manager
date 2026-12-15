@@ -413,16 +413,42 @@ function pickScreenshot() {
   window.BunjangShareInbox.pickImage();
 }
 function parseScreenshot(result) {
-  var lines = (result.lines || []).slice().sort(function(a,b){return (a.y||0)-(b.y||0)||(a.x||0)-(b.x||0);});
-  var prices = lines.filter(function(l){return /^\s*(?:[₩￦]\s*)?\d[\d,]*\s*원\s*$/.test(l.text) && Number(l.text.replace(/\D/g,'')) > 0;});
-  prices.sort(function(a,b){return (b.h||0)-(a.h||0)||(a.y||0)-(b.y||0);});
-  var p = prices[0], title = '';
-  if (p) {
-    var near = lines.filter(function(l){return l!==p && Math.abs(l.y-p.y)<Math.max(120,(p.h||30)*5) && !/^\s*[\d,.\s%원]+$/.test(l.text) && !/배송비|안전결제|번개페이|번개톡|구매하기|가격제안|조회|찜|시간 전|일 전|판매중|판매완료|예약중|상품수정|상품 수정|끌어올리기|^\s*\d+\s*\/\s*\d+\s*$/.test(l.text) && l.text.trim().length>=5;});
-    near.sort(function(a,b){return Math.abs(a.y-p.y)-Math.abs(b.y-p.y);});
-    if (near.length) title=near[0].text.trim();
+  var lines = (result.lines || []).filter(function(l){return l && typeof l.text === 'string';}).map(function(l){return Object.assign({},l,{text:l.text.normalize('NFKC').trim()});}).sort(function(a,b){return (a.y||0)-(b.y||0)||(a.x||0)-(b.x||0);});
+  if (!lines.length) lines = String(result.text||'').split(/\n/).map(function(t,i){return {text:t.normalize('NFKC').trim(),y:i*30,x:0,h:20};});
+  var exclude = /배송비|택배비|반값|편의점|적립|포인트|결제혜택|카드혜택|할인|쿠폰|가격제안|가격 제안|안전결제|번개페이|번개톡|구매하기|조회|찜한|시간 전|일 전|판매중|판매완료|예약중|상품수정|상품 수정|끌어올리기|상세정보|상점정보|비슷한 상품|공유|상품상태|카테고리/;
+  var boundary = lines.findIndex(function(l){return /결제\s*혜택|삼성카드\s*혜택|상세\s*정보|상점\s*정보|상품\s*상태|카테고리|찜한 사람/.test(l.text);});
+  var candidates = [];
+  lines.forEach(function(l,i){
+    if(boundary>=0 && i>=boundary) return;
+    if(exclude.test(l.text)) return;
+    var m=l.text.match(/^(?:판매\s*가격\s*[:：]?\s*|가격\s*[:：]?\s*)?(?:[₩￦]\s*)?(\d[\d,\s]*)(?:\s*원)?$/);
+    if(!m) return;
+    var digits=m[1].replace(/\D/g,''), p=Number(digits);
+    if(!Number.isSafeInteger(p)||p<100||p>100000000) return;
+    var currency=/원|₩|￦|가격/.test(l.text), comma=/,/.test(l.text);
+    var nearTitle=lines.slice(Math.max(0,i-3),i).some(function(t){return /[가-힣A-Za-z]/.test(t.text)&&!exclude.test(t.text)&&t.text.length>=5&&l.y-t.y<=Math.max(120,(l.h||20)*6);});
+    if(!currency && !(comma&&nearTitle)) return;
+    candidates.push({line:l,index:i,price:p,score:(currency?25:0)+(nearTitle?35:0)+(l.h||0)*2+(comma?5:0)});
+  });
+  candidates.sort(function(a,b){return b.score-a.score||a.index-b.index;});
+  var best=candidates[0], title=[];
+  if(best){
+    var pLine=best.line, nextY=pLine.y;
+    for(var j=best.index-1;j>=0&&title.length<3;j--){
+      var t=lines[j], gap=nextY-t.y;
+      if(gap<0||gap>Math.max(36,(t.h||20)*2.8,(pLine.h||20)*2.3)||pLine.y-t.y>Math.max(120,(pLine.h||20)*6)) break;
+      if(exclude.test(t.text)||t.text.length<4||!/[\p{L}]/u.test(t.text)||/^[\d,.\s%원]+$/.test(t.text)) break;
+      if(title.length&&Math.abs((t.x||0)-(pLine.x||0))>Math.max(36,(pLine.h||20)*2)) break;
+      title.unshift(t.text);nextY=t.y;
+    }
   }
-  return {name:title,price:p?Number(p.text.replace(/\D/g,'')):null};
+  var qty=null;
+  for(var k=0;k<lines.length;k++){
+    var q=lines[k].text.match(/^수량\s*[:：]?\s*(\d+)\s*개?$/);
+    if(!q&&/^수량\s*[:：]?$/.test(lines[k].text)&&lines[k+1]&&Math.abs(lines[k+1].y-lines[k].y)<=Math.max(40,(lines[k].h||20)*2)) q=lines[k+1].text.match(/^(\d+)\s*개$/);
+    if(q&&Number(q[1])>0&&Number(q[1])<=9999){qty=Number(q[1]);break;}
+  }
+  return {name:title.join(' '),price:best?best.price:null,qty:qty};
 }
 function checkSharedListing() {
   var bridge = window.BunjangShareInbox;
@@ -440,6 +466,7 @@ function checkSharedListing() {
       var parsed=parseScreenshot(result);
       $('#p_text').value=result.text||'';
       if(parsed.name && !val('f_name')) $('#f_name').value=parsed.name;
+      if(parsed.qty && !val('f_qty')) $('#f_qty').value=parsed.qty;
       if(parsed.price && !val('f_list') && !val('f_want')){
         $('#f_list').value=parsed.price;
         $('#f_want').value=Math.round(parsed.price*(1-state.meta.fee));
