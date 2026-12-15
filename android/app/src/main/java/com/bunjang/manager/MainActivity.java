@@ -36,6 +36,15 @@ public class MainActivity extends BridgeActivity {
             String host = u.getHost(), path = u.getPath();
             boolean shop = "m.bunjang.co.kr".equals(host) || "www.bunjang.co.kr".equals(host) || "bunjang.co.kr".equals(host);
             boolean scheme = "bunjang".equals(u.getScheme()) || "bgzt".equals(u.getScheme());
+            // Airbridge may encode a product as intent://details?pid=...#Intent;...
+            // Only accept explicitly named product identifiers on the details route.
+            if ((scheme || "intent".equals(u.getScheme())) && "details".equals(host)) {
+                for (String key : new String[]{"pid","productId","product_id","productNo","product_no"}) {
+                    String value = u.getQueryParameter(key);
+                    if (value != null && value.matches("[0-9]{5,15}")) return "https://m.bunjang.co.kr/products/" + value;
+                }
+                if (path != null && path.matches("/[0-9]{5,15}/?")) return "https://m.bunjang.co.kr/products/" + path.replaceAll("[^0-9]", "");
+            }
             String route = scheme && host != null ? "/" + host + (path == null ? "" : path) : path;
             if ((shop || scheme) && route != null && route.matches("/products?/[0-9]+/?")) {
                 return "https://m.bunjang.co.kr/products/" + route.replaceAll("[^0-9]", "");
@@ -48,6 +57,13 @@ public class MainActivity extends BridgeActivity {
             }
             if (raw.startsWith("intent:")) {
                 Intent intent = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME);
+                if ("details".equals(u.getHost()) && ("com.bunjang".equals(intent.getPackage()) || scheme)) {
+                    Bundle extras = intent.getExtras();
+                    if (extras != null) for (String key : new String[]{"pid","productId","product_id","productNo","product_no"}) {
+                        String value = String.valueOf(extras.get(key));
+                        if (value.matches("[0-9]{5,15}")) return "https://m.bunjang.co.kr/products/" + value;
+                    }
+                }
                 String resolved = productUrl(intent.getDataString(), depth + 1);
                 if (resolved != null) return resolved;
                 return productUrl(intent.getStringExtra("browser_fallback_url"), depth + 1);
@@ -112,6 +128,7 @@ public class MainActivity extends BridgeActivity {
     private boolean routeLookup(WebView web, long gen, String id, String target) {
         if (gen != generation) return true;
         lookupTrace = "이동 요청: " + Uri.parse(target).getScheme() + " · " + Uri.parse(target).getHost();
+        try { lookupTrace += " · 키: " + Uri.parse(target).getQueryParameterNames().toString(); } catch (Exception ignored) {}
         String direct = productUrl(target, 0);
         if (direct != null && !direct.equals(target)) {
             lookupTrace += " → 상품 " + Uri.parse(direct).getLastPathSegment();
