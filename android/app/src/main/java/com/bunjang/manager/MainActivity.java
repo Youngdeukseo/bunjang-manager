@@ -23,7 +23,34 @@ public class MainActivity extends BridgeActivity {
     private boolean allowed(String url) {
         Uri u = Uri.parse(url);
         String host = u.getHost();
-        return "https".equals(u.getScheme()) && ("m.bunjang.co.kr".equals(host) || "www.bunjang.co.kr".equals(host) || "bunjang.co.kr".equals(host) || "go.bgzt.shop".equals(host) || "go.bgzt.link".equals(host));
+        return "https".equals(u.getScheme()) && ("m.bunjang.co.kr".equals(host) || "www.bunjang.co.kr".equals(host) || "bunjang.co.kr".equals(host) || "go.bgzt.shop".equals(host) || "go.bgzt.link".equals(host) || "bunjang.airbridge.io".equals(host));
+    }
+    // Only accept explicit product routes, never infer IDs from arbitrary tracking numbers.
+    private String productUrl(String raw, int depth) {
+        if (raw == null || depth > 4 || raw.length() > 20000) return null;
+        try {
+            Uri u = Uri.parse(raw);
+            String host = u.getHost(), path = u.getPath();
+            boolean shop = "m.bunjang.co.kr".equals(host) || "www.bunjang.co.kr".equals(host) || "bunjang.co.kr".equals(host);
+            boolean scheme = "bunjang".equals(u.getScheme()) || "bgzt".equals(u.getScheme());
+            String route = scheme && host != null ? "/" + host + (path == null ? "" : path) : path;
+            if ((shop || scheme) && route != null && route.matches("/products?/[0-9]+/?")) {
+                return "https://m.bunjang.co.kr/products/" + route.replaceAll("[^0-9]", "");
+            }
+            if (u.isHierarchical() && (allowed(raw) || scheme)) {
+                for (String key : new String[]{"deeplink_url","deep_link","deeplink","fallback_url","web_url","url","redirect_url","desktop_url","android_url"}) {
+                    String value = u.getQueryParameter(key);
+                    if (value != null) { String resolved = productUrl(value, depth + 1); if (resolved != null) return resolved; }
+                }
+            }
+            if (raw.startsWith("intent:")) {
+                Intent intent = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME);
+                String resolved = productUrl(intent.getDataString(), depth + 1);
+                if (resolved != null) return resolved;
+                return productUrl(intent.getStringExtra("browser_fallback_url"), depth + 1);
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
     private WebView lookupWeb;
     private long generation = 0;
@@ -53,8 +80,9 @@ public class MainActivity extends BridgeActivity {
             String current = url;
             try {
                 for (int i = 0; i < 6; i++) {
+                    String direct = productUrl(current, 0);
+                    if (direct != null) { current = direct; break; }
                     if (!allowed(current)) break;
-                    if (Uri.parse(current).getPath() != null && Uri.parse(current).getPath().matches("/products/[0-9]+/?")) break;
                     java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(current).openConnection();
                     try {
                         conn.setInstanceFollowRedirects(false);
@@ -63,6 +91,8 @@ public class MainActivity extends BridgeActivity {
                         if (code < 300 || code >= 400) break;
                         String location = conn.getHeaderField("Location");
                         if (location == null) break;
+                        String directNext = productUrl(location, 0);
+                        if (directNext != null) { current = directNext; break; }
                         String next = new java.net.URL(new java.net.URL(current), location).toString();
                         if (!allowed(next)) break;
                         current = next;
@@ -74,6 +104,18 @@ public class MainActivity extends BridgeActivity {
         }).start();
         handler.postDelayed(() -> finishLookup(gen, id, failure("가격 조회 시간 초과")), 25000);
     }
+    private boolean routeLookup(WebView web, long gen, String id, String target) {
+        String direct = productUrl(target, 0);
+        if (direct != null && !direct.equals(target)) {
+            handler.post(() -> { if (gen == generation && lookupWeb == web) web.loadUrl(direct); });
+            return true;
+        }
+        if (!allowed(target)) {
+            handler.post(() -> finishLookup(gen, id, failure("상품 링크 변환 실패: " + Uri.parse(target).getScheme())));
+            return true;
+        }
+        return false;
+    }
     private void loadProduct(long gen, String id, String url) {
         final WebView web = new WebView(this);
         lookupWeb = web;
@@ -84,10 +126,10 @@ public class MainActivity extends BridgeActivity {
         web.layout(0, 0, 1080, 1920);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                return !allowed(req.getUrl().toString());
+                return routeLookup(web, gen, id, req.getUrl().toString());
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String target) {
-                return !allowed(target);
+                return routeLookup(web, gen, id, target);
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
                 if (req.isForMainFrame()) handler.post(() -> finishLookup(gen, id, failure("페이지 접속 실패 (" + err.getErrorCode() + ")")));
