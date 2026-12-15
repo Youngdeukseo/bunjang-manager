@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths: ['www/**', 'android/**', 'capacitor.config.json', 'package.json', '.github/workflows/android.yml']
   workflow_dispatch:
+concurrency:
+  group: android-release
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
@@ -54,10 +57,17 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK"
-      - name: Publish APK to the "latest" release
+      - name: Verify version and publish versioned APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk bunjang-manager.apk
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest bunjang-manager.apk --title "최신 APK" --notes "휴대폰에서 bunjang-manager.apk 를 내려받아 설치하세요." --latest
+          set -eu
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          INFO=$("$AAPT" dump badging "$APK" | grep "^package:")
+          echo "$INFO"
+          VERSION="1.0.$((GITHUB_RUN_NUMBER + 1))"
+          echo "$INFO" | grep -F "versionName='$VERSION'"
+          FILE="bunjang-manager-v$VERSION.apk"
+          cp "$APK" "$FILE"
+          gh release create "v$VERSION" "$FILE" --target "$GITHUB_SHA" --title "번개 판매관리 v$VERSION" --notes "버전 확인 완료: $VERSION" --latest
