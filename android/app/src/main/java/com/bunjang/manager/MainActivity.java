@@ -28,45 +28,52 @@ public class MainActivity extends BridgeActivity {
         String host = u.getHost();
         return "https".equals(u.getScheme()) && ("m.bunjang.co.kr".equals(host) || "www.bunjang.co.kr".equals(host) || "bunjang.co.kr".equals(host) || "go.bgzt.shop".equals(host) || "go.bgzt.link".equals(host) || "bunjang.airbridge.io".equals(host));
     }
-    // Only accept explicit product routes, never infer IDs from arbitrary tracking numbers.
+    // Parse only known product routes and explicit ID fields, including encoded nested links.
     private String productUrl(String raw, int depth) {
-        if (raw == null || depth > 4 || raw.length() > 20000) return null;
+        if (raw == null || depth > 8 || raw.length() > 20000) return null;
+        raw = raw.trim().replace("&amp;", "&");
         try {
             Uri u = Uri.parse(raw);
-            String host = u.getHost(), path = u.getPath();
+            String host = u.getHost(), path = u.getPath(), proto = u.getScheme();
             boolean shop = "m.bunjang.co.kr".equals(host) || "www.bunjang.co.kr".equals(host) || "bunjang.co.kr".equals(host);
-            boolean scheme = "bunjang".equals(u.getScheme()) || "bgzt".equals(u.getScheme());
-            // Airbridge may encode a product as intent://details?pid=...#Intent;...
-            // Only accept explicitly named product identifiers on the details route.
-            if ((scheme || "intent".equals(u.getScheme())) && "details".equals(host)) {
+            boolean scheme = "bunjang".equals(proto) || "bgzt".equals(proto) || "intent".equals(proto);
+            String route = scheme && host != null ? "/" + host + (path == null ? "" : path) : path;
+            if ((shop || scheme) && route != null && route.matches("/products?/[0-9]+/?"))
+                return "https://m.bunjang.co.kr/products/" + route.replaceAll("[^0-9]", "");
+            if (scheme && "details".equals(host)) {
                 for (String key : new String[]{"id","pid","productId","product_id","productNo","product_no"}) {
                     String value = u.getQueryParameter(key);
-                    if (value != null && value.matches("[0-9]{5,15}")) return "https://m.bunjang.co.kr/products/" + value;
+                    if (value == null) continue;
+                    for (int i=0;i<3;i++) {
+                        value = value.trim();
+                        if (value.matches("[0-9]{5,15}")) return "https://m.bunjang.co.kr/products/" + value;
+                        String decoded = Uri.decode(value);
+                        if (decoded.equals(value)) break;
+                        value = decoded;
+                    }
+                    String nested = productUrl(value, depth+1);
+                    if (nested != null) return nested;
                 }
                 if (path != null && path.matches("/[0-9]{5,15}/?")) return "https://m.bunjang.co.kr/products/" + path.replaceAll("[^0-9]", "");
             }
-            String route = scheme && host != null ? "/" + host + (path == null ? "" : path) : path;
-            if ((shop || scheme) && route != null && route.matches("/products?/[0-9]+/?")) {
-                return "https://m.bunjang.co.kr/products/" + route.replaceAll("[^0-9]", "");
-            }
-            if (u.isHierarchical() && (allowed(raw) || scheme || ("intent".equals(u.getScheme()) && "details".equals(host)))) {
-                for (String key : new String[]{"deeplink_url","deep_link","deeplink","fallback_url","web_url","url","redirect_url","desktop_url","android_url"}) {
-                    String value = u.getQueryParameter(key);
-                    if (value != null) { String resolved = productUrl(value, depth + 1); if (resolved != null) return resolved; }
+            if (u.isHierarchical() && (allowed(raw) || scheme)) {
+                for (String key : new String[]{"url","deeplink_url","deep_link","deeplink","fallback_url","web_url","redirect_url","desktop_url","android_url","browser_fallback_url"}) {
+                    String resolved = productUrl(u.getQueryParameter(key), depth+1);
+                    if (resolved != null) return resolved;
                 }
             }
-            if (raw.startsWith("intent:")) {
-                Intent intent = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME);
-                if ("details".equals(u.getHost()) && ("com.bunjang".equals(intent.getPackage()) || scheme)) {
-                    Bundle extras = intent.getExtras();
-                    if (extras != null) for (String key : new String[]{"id","pid","productId","product_id","productNo","product_no"}) {
-                        String value = String.valueOf(extras.get(key));
-                        if (value.matches("[0-9]{5,15}")) return "https://m.bunjang.co.kr/products/" + value;
-                    }
-                }
-                String resolved = productUrl(intent.getDataString(), depth + 1);
-                if (resolved != null) return resolved;
-                return productUrl(intent.getStringExtra("browser_fallback_url"), depth + 1);
+            if ("intent".equals(proto)) {
+                try {
+                    Intent intent = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME);
+                    String resolved = productUrl(intent.getDataString(), depth+1);
+                    if (resolved != null) return resolved;
+                    resolved = productUrl(intent.getStringExtra("browser_fallback_url"), depth+1);
+                    if (resolved != null) return resolved;
+                } catch (Exception ignored) {}
+            }
+            if (proto == null || raw.startsWith("https%") || raw.startsWith("bunjang%") || raw.startsWith("intent%")) {
+                String decoded = Uri.decode(raw);
+                if (!decoded.equals(raw)) return productUrl(decoded, depth+1);
             }
         } catch (Exception ignored) {}
         return null;
@@ -128,7 +135,14 @@ public class MainActivity extends BridgeActivity {
     private boolean routeLookup(WebView web, long gen, String id, String target) {
         if (gen != generation) return true;
         lookupTrace = "이동 요청: " + Uri.parse(target).getScheme() + " · " + Uri.parse(target).getHost();
-        try { lookupTrace += " · 키: " + Uri.parse(target).getQueryParameterNames().toString(); } catch (Exception ignored) {}
+        try {
+            Uri parsed = Uri.parse(target);
+            lookupTrace += " · 키: " + parsed.getQueryParameterNames().toString();
+            String value = parsed.getQueryParameter("id");
+            if (value != null) lookupTrace += " · id 형식: " + (value.matches("[0-9]+") ? "숫자" : value.matches(".*%[0-9A-Fa-f]{2}.*") ? "인코딩" : "문자") + "(" + value.length() + "자)";
+            String nested = parsed.getQueryParameter("url");
+            if (nested != null) lookupTrace += " · url 형식: " + String.valueOf(Uri.parse(nested).getScheme());
+        } catch (Exception ignored) {}
         String direct = productUrl(target, 0);
         if (direct != null && !direct.equals(target)) {
             lookupTrace += " → 상품 " + Uri.parse(direct).getLastPathSegment();
