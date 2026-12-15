@@ -69,4 +69,30 @@ public class ShareLookupTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> { if (ref.get() != null) ref.get().destroy(); });
         }
     }
+    @Test public void liveSharedProductLookup() throws Exception {
+        // Public share link previously supplied by the owner; read only, never save to Sheets.
+        final String link = "https://go.bgzt.link/9jjay5s";
+        androidx.test.core.app.ActivityScenario<MainActivity> scenario = androidx.test.core.app.ActivityScenario.launch(MainActivity.class);
+        AtomicReference<MainActivity.ShareInbox> inbox = new AtomicReference<>();
+        try {
+            scenario.onActivity(activity -> {
+                MainActivity.ShareInbox bridge = activity.new ShareInbox();
+                inbox.set(bridge);
+                bridge.lookup("live-ci", link);
+            });
+            String raw = "";
+            long deadline = android.os.SystemClock.elapsedRealtime() + 40000;
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                raw = inbox.get().takeLookup();
+                if (!raw.isEmpty()) break;
+                Thread.sleep(500);
+            }
+            assertFalse("Live lookup did not return: " + inbox.get().lookupStatus(), raw.isEmpty());
+            JSONObject result = new JSONObject(raw);
+            assertEquals("live-ci", result.getString("id"));
+            assertTrue("Live lookup failed: " + result.optString("error") + " / " + result.optString("trace"), result.optLong("price") > 0);
+            assertTrue("Missing canonical product URL", result.optString("url").matches("https://(m\\\\.|www\\\\.)?bunjang\\\\.co\\\\.kr/products/[0-9]+/?"));
+            android.util.Log.i("BunjangLiveTest", "Public product lookup passed: price=" + result.getLong("price") + ", url=" + result.getString("url"));
+        } finally { scenario.close(); }
+    }
 }
