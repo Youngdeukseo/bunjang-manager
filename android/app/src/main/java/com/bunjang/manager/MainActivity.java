@@ -40,6 +40,18 @@ public class MainActivity extends BridgeActivity {
             String route = scheme && host != null ? "/" + host + (path == null ? "" : path) : path;
             if ((shop || scheme) && route != null && route.matches("/products?/[0-9]+/?"))
                 return "https://m.bunjang.co.kr/products/" + route.replaceAll("[^0-9]", "");
+            if ("bunjang".equals(proto) && "goto".equals(host)) {
+                String type = u.getQueryParameter("type");
+                String val = u.getQueryParameter("val");
+                for (String key : new String[]{"https_deeplink","airbridge_deeplink"}) {
+                    String nested = productUrl(u.getQueryParameter(key), depth+1);
+                    if (nested != null) return nested;
+                }
+                if (type != null && val != null && type.matches("(?i)products?|product_detail|productDetail|item|pid") && val.matches("[0-9]{5,15}"))
+                    return "https://m.bunjang.co.kr/products/" + val;
+                String nested = productUrl(val, depth+1);
+                if (nested != null) return nested;
+            }
             if (scheme && "details".equals(host)) {
                 for (String key : new String[]{"id","pid","productId","product_id","productNo","product_no"}) {
                     String value = u.getQueryParameter(key);
@@ -146,6 +158,16 @@ public class MainActivity extends BridgeActivity {
                 lookupTrace += " · url 구조: " + n.getScheme() + "://" + n.getHost() + n.getPath();
                 if (n.isHierarchical()) {
                     lookupTrace += " · 내부 키: " + n.getQueryParameterNames();
+                    String t = n.getQueryParameter("type"), v = n.getQueryParameter("val");
+                    if (t != null && t.matches("[A-Za-z0-9_-]{1,40}")) lookupTrace += " · type=" + t;
+                    if (v != null) lookupTrace += " · val=" + (v.matches("[0-9]{5,15}") ? v : "문자(" + v.length() + ")");
+                    for (String key : new String[]{"https_deeplink","airbridge_deeplink"}) {
+                        String link = n.getQueryParameter(key);
+                        if (link != null) {
+                            Uri l = Uri.parse(link);
+                            lookupTrace += " · " + key + ": " + l.getScheme() + "://" + l.getHost() + l.getPath();
+                        }
+                    }
                     for (String key : new String[]{"id","pid","productId","product_id","productNo","product_no"}) {
                         String v = n.getQueryParameter(key);
                         if (v != null) lookupTrace += " · 내부 " + key + ": " + (v.matches("[0-9]+") ? v : "문자(" + v.length() + ")");
