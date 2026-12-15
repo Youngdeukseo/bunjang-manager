@@ -405,7 +405,35 @@ document.addEventListener('visibilitychange', function () { if (!document.hidden
 
 /* ---------- 시작 ---------- */
 // Native Android share inbox. Never save an imported listing without confirmation.
+var lookupSeq = 0, activeLookup = null;
+function pollListingLookup() {
+  if (!window.BunjangShareInbox || !window.BunjangShareInbox.takeLookup) return;
+  var raw;
+  try { raw = window.BunjangShareInbox.takeLookup(); } catch (_) { return; }
+  if (!raw) return;
+  var result; try { result = JSON.parse(raw); } catch (_) { return; }
+  var pending = activeLookup;
+  if (!pending || String(result.id) !== pending.id) return;
+  activeLookup = null;
+  if ($('#pmsg') !== pending.msg || $('#modal').hidden) return;
+  var p = Number(result.price);
+  if (!Number.isSafeInteger(p) || p <= 0) {
+    pending.msg.className = 'hint bad';
+    pending.msg.textContent = '상품 페이지에서 가격을 확인하지 못했어요. 실제 판매가격을 입력하세요.';
+    return;
+  }
+  if ($('#f_list').value || $('#f_want').value || ($('#sharedPrice') && $('#sharedPrice').value)) return;
+  if (!$('#f_name').value && result.name) $('#f_name').value = result.name;
+  if ($('#sharedPrice')) $('#sharedPrice').value = p;
+  $('#f_list').value = p;
+  $('#f_want').value = Math.round(p * (1 - state.meta.fee));
+  if (result.url && $('#f_memo').value === pending.link) $('#f_memo').value = result.url;
+  updateCalc();
+  pending.msg.className = 'hint';
+  pending.msg.textContent = '상품 페이지에서 가격 ' + won(p) + '을 읽었어요. 확인 후 추가하세요.';
+}
 function checkSharedListing() {
+  pollListingLookup();
   if (!window.BunjangShareInbox || !cfg().url || state.busy || !$('#modal').hidden) return;
   var shared;
   try { shared = window.BunjangShareInbox.take(); } catch (e) { return; }
@@ -432,6 +460,13 @@ function checkSharedListing() {
       } else { $('#f_list').value = ''; $('#f_want').value = ''; }
       updateCalc();
     });
+    if (link && /^https:\/\/(?:go\.bgzt\.shop|go\.bgzt\.link|(?:m\.|www\.)?bunjang\.co\.kr)\//i.test(link[0]) && window.BunjangShareInbox.lookup) {
+      activeLookup = { id: String(++lookupSeq), msg: msg, link: link[0] };
+      msg.className = 'hint';
+      msg.textContent = '상품 페이지에서 판매가격을 조회하고 있어요.';
+      try { window.BunjangShareInbox.lookup(activeLookup.id, link[0]); }
+      catch (_) { activeLookup = null; msg.textContent = '가격 조회를 시작하지 못했어요. 직접 입력하세요.'; }
+    }
   }
 }
 (function init() {
