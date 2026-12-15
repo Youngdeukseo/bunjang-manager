@@ -406,8 +406,13 @@ document.addEventListener('visibilitychange', function () { if (!document.hidden
 /* ---------- 시작 ---------- */
 // Native Android share inbox. Never save an imported listing without confirmation.
 var lookupSeq = 0, activeLookup = null;
+function lookupNote(text) { var e = $('#lookupdiag'); if (e) e.textContent = text; }
 function pollListingLookup() {
   if (!window.BunjangShareInbox || !window.BunjangShareInbox.takeLookup) return;
+  if (activeLookup && $('#pmsg') === activeLookup.msg) {
+    try { if (window.BunjangShareInbox.lookupStatus) lookupNote('조회 진단: ' + window.BunjangShareInbox.lookupStatus()); } catch (_) {}
+    if (Date.now() - activeLookup.started > 30000) { lookupNote('조회 진단: 응답 전달 시간 초과. 가격 직접 입력 가능'); activeLookup = null; }
+  }
   var raw;
   try { raw = window.BunjangShareInbox.takeLookup(); } catch (_) { return; }
   if (!raw) return;
@@ -416,6 +421,7 @@ function pollListingLookup() {
   if (!pending || String(result.id) !== pending.id) return;
   activeLookup = null;
   if ($('#pmsg') !== pending.msg || $('#modal').hidden) return;
+  lookupNote('조회 결과: ' + (result.trace || '응답 수신') + (result.error ? ' / ' + result.error : ''));
   var p = Number(result.price);
   if (!Number.isSafeInteger(p) || p <= 0) {
     pending.msg.className = 'hint bad';
@@ -452,6 +458,7 @@ function checkSharedListing() {
     quick.className = 'field';
     quick.innerHTML = '<label>번개장터 실제 판매가격 (원)</label><input id="sharedPrice" inputmode="numeric" placeholder="예: 20000">';
     msg.after(quick);
+    var diag = document.createElement('div'); diag.id = 'lookupdiag'; diag.className = 'hint'; diag.textContent = '조회 진단: 공유 링크 확인 중'; quick.after(diag);
     $('#sharedPrice').addEventListener('input', function () {
       var p = parsePrice(this.value);
       if (p > 0) {
@@ -461,12 +468,12 @@ function checkSharedListing() {
       updateCalc();
     });
     if (link && /^https:\/\/(?:go\.bgzt\.shop|go\.bgzt\.link|(?:m\.|www\.)?bunjang\.co\.kr)\//i.test(link[0]) && window.BunjangShareInbox.lookup) {
-      activeLookup = { id: String(++lookupSeq), msg: msg, link: link[0] };
+      activeLookup = { id: String(Date.now()) + '-' + String(++lookupSeq), msg: msg, link: link[0], started: Date.now() };
       msg.className = 'hint';
       msg.textContent = '상품 페이지에서 판매가격을 조회하고 있어요.';
       try { window.BunjangShareInbox.lookup(activeLookup.id, link[0]); }
-      catch (_) { activeLookup = null; msg.textContent = '가격 조회를 시작하지 못했어요. 직접 입력하세요.'; }
-    }
+      catch (_) { activeLookup = null; msg.textContent = '가격 조회를 시작하지 못했어요. 직접 입력하세요.'; lookupNote('조회 진단: Android 호출 실패'); }
+    } else { lookupNote('조회 진단: ' + (!link ? '공유 링크 없음' : !window.BunjangShareInbox.lookup ? 'Android 조회 기능 없음' : '지원하지 않는 링크')); }
   }
 }
 (function init() {
@@ -475,6 +482,6 @@ function checkSharedListing() {
   render();
   if (cfg().url) refresh();
   checkSharedListing();
-  if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) setInterval(checkSharedListing, 1000);
+  if (window.BunjangShareInbox || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) setInterval(checkSharedListing, 1000);
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(function () { });
 })();
