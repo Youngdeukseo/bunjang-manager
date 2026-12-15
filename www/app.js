@@ -179,7 +179,7 @@ function calcBox(wantId) {
 }
 function counterpartPrice(value, fee, fromGross) {
   if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(fee) || fee < 0 || fee >= 1) return null;
-  return fromGross ? Math.round(value * (1-fee)) : Math.ceil(value / (1-fee) - 1e-9);
+  return fromGross ? Math.round(value * (1-fee)) : Math.round(value / (1-fee) / 1000) * 1000;
 }
 function updateCalc() {
   var el = $('#calc'); if (!el) return;
@@ -187,9 +187,10 @@ function updateCalc() {
   if (!(gross > 0) && want > 0) gross = counterpartPrice(want,fee,false);
   if (!(gross > 0)) { el.innerHTML = '<span class="hint">판매가격 또는 희망 실수령액 중 하나를 입력하세요.</span>'; return; }
   var net = counterpartPrice(gross,fee,true);
+  var roundingHint = want > 0 && want !== net ? '<div class="hint">등록가 1,000원 단위 반올림으로 희망 실수령액과 실제 예상액이 다를 수 있어요.</div>' : '';
   el.innerHTML = '<div class="line"><span>판매가격</span><b>' + won(gross) + '</b></div>' +
     '<div class="line"><span>수수료 ' + (fee * 100) + '%</span><span>' + won(gross-net) + '</span></div>' +
-    '<div class="line big"><span>예상 실수령액</span><b>' + won(net) + '</b></div>';
+    '<div class="line big"><span>예상 실수령액</span><b>' + won(net) + '</b></div>' + roundingHint;
 }
 function formItem(r) {
   r = r || {};
