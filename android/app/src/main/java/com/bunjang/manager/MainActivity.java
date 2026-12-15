@@ -39,7 +39,7 @@ public class MainActivity extends BridgeActivity {
             // Airbridge may encode a product as intent://details?pid=...#Intent;...
             // Only accept explicitly named product identifiers on the details route.
             if ((scheme || "intent".equals(u.getScheme())) && "details".equals(host)) {
-                for (String key : new String[]{"pid","productId","product_id","productNo","product_no"}) {
+                for (String key : new String[]{"id","pid","productId","product_id","productNo","product_no"}) {
                     String value = u.getQueryParameter(key);
                     if (value != null && value.matches("[0-9]{5,15}")) return "https://m.bunjang.co.kr/products/" + value;
                 }
@@ -49,7 +49,7 @@ public class MainActivity extends BridgeActivity {
             if ((shop || scheme) && route != null && route.matches("/products?/[0-9]+/?")) {
                 return "https://m.bunjang.co.kr/products/" + route.replaceAll("[^0-9]", "");
             }
-            if (u.isHierarchical() && (allowed(raw) || scheme)) {
+            if (u.isHierarchical() && (allowed(raw) || scheme || ("intent".equals(u.getScheme()) && "details".equals(host)))) {
                 for (String key : new String[]{"deeplink_url","deep_link","deeplink","fallback_url","web_url","url","redirect_url","desktop_url","android_url"}) {
                     String value = u.getQueryParameter(key);
                     if (value != null) { String resolved = productUrl(value, depth + 1); if (resolved != null) return resolved; }
@@ -59,7 +59,7 @@ public class MainActivity extends BridgeActivity {
                 Intent intent = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME);
                 if ("details".equals(u.getHost()) && ("com.bunjang".equals(intent.getPackage()) || scheme)) {
                     Bundle extras = intent.getExtras();
-                    if (extras != null) for (String key : new String[]{"pid","productId","product_id","productNo","product_no"}) {
+                    if (extras != null) for (String key : new String[]{"id","pid","productId","product_id","productNo","product_no"}) {
                         String value = String.valueOf(extras.get(key));
                         if (value.matches("[0-9]{5,15}")) return "https://m.bunjang.co.kr/products/" + value;
                     }
