@@ -2,11 +2,6 @@ package com.bunjang.manager;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.app.Dialog;
-import android.graphics.Color;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import android.widget.Button;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceResponse;
 import android.net.Uri;
@@ -23,7 +18,6 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     private String pendingShare = "";
     private String lookupResult = "";
-    private Dialog lookupDialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final String EXTRACT = "(function(){if(!/^\\/products\\/\\d+\\/?$/.test(location.pathname))return null;var m=function(k){var e=document.querySelector('meta[property=\"'+k+'\"],meta[name=\"'+k+'\"],meta[itemprop=\"'+k+'\"]');return e&&e.content};var price=null,name='',image='',status='';function walk(o){if(!o||typeof o!=='object')return;if(Array.isArray(o)){o.forEach(walk);return}if((o['@type']==='Product'||(Array.isArray(o['@type'])&&o['@type'].includes('Product')))&&o.offers){var a=Array.isArray(o.offers)?o.offers[0]:o.offers;if(!a.priceCurrency||a.priceCurrency==='KRW'){price=a.price;name=o.name||'';image=Array.isArray(o.image)?o.image[0]:o.image;status=a.availability||''}}if(o['@graph'])walk(o['@graph'])}document.querySelectorAll('script[type=\"application/ld+json\"]').forEach(function(e){try{walk(JSON.parse(e.textContent))}catch(_){}});if(price==null)price=m('product:price:amount')||m('og:price:amount');var p=String(price||'').replace(/,/g,'');if(!/^\\d+$/.test(p)||Number(p)<=0){var candidates=Array.from(document.querySelectorAll('main h1,main h2,main h3,main [class*=\"price\"],main [class*=\"Price\"]')).map(function(e){return (e.innerText||'').trim()}).filter(function(t){return /^[\\d,]+\\s*원$/.test(t)});var unique=Array.from(new Set(candidates.map(function(t){return t.replace(/[^0-9]/g,'')})));if(unique.length!==1)return null;p=unique[0]}return JSON.stringify({price:Number(p),name:name||m('og:title')||'',image:typeof image==='string'?image:(m('og:image')||''),status:status,url:location.origin+location.pathname})})()";
     private boolean allowed(String url) {
@@ -31,97 +25,95 @@ public class MainActivity extends BridgeActivity {
         String host = u.getHost();
         return "https".equals(u.getScheme()) && ("m.bunjang.co.kr".equals(host) || "www.bunjang.co.kr".equals(host) || "bunjang.co.kr".equals(host) || "go.bgzt.shop".equals(host) || "go.bgzt.link".equals(host));
     }
-    private void finishLookup(String id, JSONObject data) {
+    private WebView lookupWeb;
+    private long generation = 0;
+    private void finishLookup(long gen, String id, JSONObject data) {
+        if (gen != generation) return;
+        generation++;
         try { data.put("id", id); } catch (Exception ignored) {}
         synchronized (this) { lookupResult = data.toString(); }
-        if (lookupDialog != null) lookupDialog.dismiss();
+        if (lookupWeb != null) {
+            WebView old = lookupWeb;
+            lookupWeb = null;
+            old.stopLoading();
+            old.destroy();
+        }
+    }
+    private JSONObject failure(String message) {
+        JSONObject result = new JSONObject();
+        try { result.put("error", message); } catch (Exception ignored) {}
+        return result;
     }
     private void startLookup(String id, String url) {
-        if (lookupDialog != null) lookupDialog.dismiss();
-        if (!allowed(url)) { finishLookup(id, new JSONObject()); return; }
-        final Dialog dialog = new Dialog(this);
-        lookupDialog = dialog;
+        final long gen = ++generation;
+        if (lookupWeb != null) { lookupWeb.stopLoading(); lookupWeb.destroy(); lookupWeb = null; }
+        if (!allowed(url)) { finishLookup(gen, id, failure("지원하지 않는 상품 링크")); return; }
+        // Resolve standard HTTPS redirects first. Never launch external apps or bypass access restrictions.
+        new Thread(() -> {
+            String current = url;
+            try {
+                for (int i = 0; i < 6; i++) {
+                    if (!allowed(current)) break;
+                    if (Uri.parse(current).getPath() != null && Uri.parse(current).getPath().matches("/products/[0-9]+/?")) break;
+                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(current).openConnection();
+                    try {
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(4000); conn.setReadTimeout(4000);
+                        int code = conn.getResponseCode();
+                        if (code < 300 || code >= 400) break;
+                        String location = conn.getHeaderField("Location");
+                        if (location == null) break;
+                        String next = new java.net.URL(new java.net.URL(current), location).toString();
+                        if (!allowed(next)) break;
+                        current = next;
+                    } finally { conn.disconnect(); }
+                }
+            } catch (Exception ignored) {}
+            final String target = current;
+            runOnUiThread(() -> { if (gen == generation) loadProduct(gen, id, target); });
+        }).start();
+        handler.postDelayed(() -> finishLookup(gen, id, failure("가격 조회 시간 초과")), 25000);
+    }
+    private void loadProduct(long gen, String id, String url) {
         final WebView web = new WebView(this);
+        lookupWeb = web;
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
-        web.setBackgroundColor(Color.WHITE);
-        final TextView info = new TextView(this);
-        info.setText("번개장터 상품 페이지 조회 중…");
-        info.setTextColor(Color.BLACK);
-        info.setPadding(24,24,24,24);
+        web.layout(0, 0, 1080, 1920);
         web.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView view, String url) {
-                info.setText("상품 가격 확인 중…");
-            }
-            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame() && lookupDialog == dialog) {
-                    JSONObject result = new JSONObject();
-                    try { result.put("error", "페이지 접속 실패 (" + error.getErrorCode() + ")"); } catch (Exception ignored) {}
-                    finishLookup(id, result);
-                }
-            }
-            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse error) {
-                if (request.isForMainFrame() && lookupDialog == dialog) {
-                    JSONObject result = new JSONObject();
-                    try { result.put("error", "페이지 응답 오류 (" + error.getStatusCode() + ")"); } catch (Exception ignored) {}
-                    finishLookup(id, result);
-                }
-            }
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return !allowed(request.getUrl().toString());
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                return !allowed(req.getUrl().toString());
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String target) {
                 return !allowed(target);
             }
-        });
-        dialog.setTitle("번개장터 상품 가격 조회");
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(Color.WHITE);
-        panel.addView(info);
-        Button cancel = new Button(this);
-        cancel.setText("조회 취소 · 직접 입력");
-        cancel.setOnClickListener(v -> dialog.dismiss());
-        panel.addView(cancel);
-        panel.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
-        dialog.setContentView(panel);
-        dialog.setOnDismissListener(d -> {
-            if (lookupDialog == dialog) lookupDialog = null;
-            web.stopLoading(); web.destroy();
-            synchronized (this) {
-                if (lookupResult.isEmpty()) {
-                    try { lookupResult = new JSONObject().put("id", id).toString(); } catch (Exception ignored) {}
-                }
+            @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
+                if (req.isForMainFrame()) handler.post(() -> finishLookup(gen, id, failure("페이지 접속 실패 (" + err.getErrorCode() + ")")));
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse err) {
+                if (req.isForMainFrame()) handler.post(() -> finishLookup(gen, id, failure("페이지 응답 오류 (" + err.getStatusCode() + ")")));
             }
         });
-        dialog.show();
-        if (dialog.getWindow() != null) dialog.getWindow().setLayout(-1, -1);
         web.loadUrl(url);
         handler.postDelayed(new Runnable() {
-            int tries = 0;
             @Override public void run() {
-                if (lookupDialog != dialog || !dialog.isShowing()) return;
-                if (++tries > 8) {
-                    JSONObject result = new JSONObject();
-                    try { result.put("error", "상품 페이지에서 가격을 찾지 못했거나 연결 시간이 초과됐어요"); } catch (Exception ignored) {}
-                    finishLookup(id, result); return;
-                }
-                if (!allowed(web.getUrl() == null ? "" : web.getUrl())) { handler.postDelayed(this, 1500); return; }
+                if (gen != generation || lookupWeb != web) return;
+                if (!allowed(web.getUrl() == null ? "" : web.getUrl())) { handler.postDelayed(this, 1000); return; }
                 web.evaluateJavascript(EXTRACT, value -> {
-                    if (lookupDialog != dialog) return;
+                    if (gen != generation) return;
                     try {
                         Object decoded = new JSONTokener(value).nextValue();
                         if (decoded instanceof String) {
                             JSONObject data = new JSONObject((String) decoded);
-                            if (data.optLong("price") > 0) { finishLookup(id, data); return; }
+                            if (data.optLong("price") > 0) { handler.post(() -> finishLookup(gen, id, data)); return; }
                         }
                     } catch (Exception ignored) {}
-                    handler.postDelayed(this, 1500);
+                    handler.postDelayed(this, 1000);
                 });
             }
-        }, 2000);
+        }, 1000);
     }
 
     @Override
