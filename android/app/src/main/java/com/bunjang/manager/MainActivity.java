@@ -18,6 +18,9 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     private String pendingShare = "";
     private String lookupResult = "";
+    private volatile String lookupTrace = "대기";
+    private String lastShare = "";
+    private long lastShareTime = 0;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final String EXTRACT = "(function(){if(!/^\\/products\\/\\d+\\/?$/.test(location.pathname))return null;var m=function(k){var e=document.querySelector('meta[property=\"'+k+'\"],meta[name=\"'+k+'\"],meta[itemprop=\"'+k+'\"]');return e&&e.content};var price=null,name='',image='',status='';function walk(o){if(!o||typeof o!=='object')return;if(Array.isArray(o)){o.forEach(walk);return}if((o['@type']==='Product'||(Array.isArray(o['@type'])&&o['@type'].includes('Product')))&&o.offers){var a=Array.isArray(o.offers)?o.offers[0]:o.offers;if(!a.priceCurrency||a.priceCurrency==='KRW'){price=a.price;name=o.name||'';image=Array.isArray(o.image)?o.image[0]:o.image;status=a.availability||''}}if(o['@graph'])walk(o['@graph'])}document.querySelectorAll('script[type=\"application/ld+json\"]').forEach(function(e){try{walk(JSON.parse(e.textContent))}catch(_){}});if(price==null)price=m('product:price:amount')||m('og:price:amount');var p=String(price||'').replace(/,/g,'');if(!/^\\d+$/.test(p)||Number(p)<=0){var candidates=Array.from(document.querySelectorAll('main h1,main h2,main h3,main [class*=\"price\"],main [class*=\"Price\"]')).map(function(e){return (e.innerText||'').trim()}).filter(function(t){return /^[\\d,]+\\s*원$/.test(t)});var unique=Array.from(new Set(candidates.map(function(t){return t.replace(/[^0-9]/g,'')})));if(unique.length!==1)return null;p=unique[0]}return JSON.stringify({price:Number(p),name:name||m('og:title')||'',image:typeof image==='string'?image:(m('og:image')||''),status:status,url:location.origin+location.pathname})})()";
     private boolean allowed(String url) {
@@ -53,11 +56,11 @@ public class MainActivity extends BridgeActivity {
         return null;
     }
     private WebView lookupWeb;
-    private long generation = 0;
+    private volatile long generation = 0;
     private void finishLookup(long gen, String id, JSONObject data) {
         if (gen != generation) return;
         generation++;
-        try { data.put("id", id); } catch (Exception ignored) {}
+        try { data.put("id", id); data.put("trace", lookupTrace); } catch (Exception ignored) {}
         synchronized (this) { lookupResult = data.toString(); }
         if (lookupWeb != null) {
             WebView old = lookupWeb;
@@ -73,6 +76,7 @@ public class MainActivity extends BridgeActivity {
     }
     private void startLookup(String id, String url) {
         final long gen = ++generation;
+        lookupTrace = "단축 링크 확인";
         if (lookupWeb != null) { lookupWeb.stopLoading(); lookupWeb.destroy(); lookupWeb = null; }
         if (!allowed(url)) { finishLookup(gen, id, failure("지원하지 않는 상품 링크")); return; }
         // Resolve standard HTTPS redirects first. Never launch external apps or bypass access restrictions.
@@ -88,6 +92,7 @@ public class MainActivity extends BridgeActivity {
                         conn.setInstanceFollowRedirects(false);
                         conn.setConnectTimeout(4000); conn.setReadTimeout(4000);
                         int code = conn.getResponseCode();
+                        if (gen == generation) lookupTrace = "HTTP " + code + " · " + Uri.parse(current).getHost();
                         if (code < 300 || code >= 400) break;
                         String location = conn.getHeaderField("Location");
                         if (location == null) break;
@@ -98,15 +103,18 @@ public class MainActivity extends BridgeActivity {
                         current = next;
                     } finally { conn.disconnect(); }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception error) { if (gen == generation) lookupTrace = "링크 연결 오류: " + error.getClass().getSimpleName(); }
             final String target = current;
             runOnUiThread(() -> { if (gen == generation) loadProduct(gen, id, target); });
         }).start();
         handler.postDelayed(() -> finishLookup(gen, id, failure("가격 조회 시간 초과")), 25000);
     }
     private boolean routeLookup(WebView web, long gen, String id, String target) {
+        if (gen != generation) return true;
+        lookupTrace = "이동 요청: " + Uri.parse(target).getScheme() + " · " + Uri.parse(target).getHost();
         String direct = productUrl(target, 0);
         if (direct != null && !direct.equals(target)) {
+            lookupTrace += " → 상품 " + Uri.parse(direct).getLastPathSegment();
             handler.post(() -> { if (gen == generation && lookupWeb == web) web.loadUrl(direct); });
             return true;
         }
@@ -117,6 +125,7 @@ public class MainActivity extends BridgeActivity {
         return false;
     }
     private void loadProduct(long gen, String id, String url) {
+        lookupTrace += " → 웹 조회 " + Uri.parse(url).getHost();
         final WebView web = new WebView(this);
         lookupWeb = web;
         web.getSettings().setJavaScriptEnabled(true);
@@ -125,8 +134,11 @@ public class MainActivity extends BridgeActivity {
         web.getSettings().setAllowContentAccess(false);
         web.layout(0, 0, 1080, 1920);
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (gen == generation) lookupTrace = "페이지 로딩 완료: " + Uri.parse(url).getHost() + (productUrl(url, 0) != null ? " · 상품 페이지" : " · 상품 ID 미확인");
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                return routeLookup(web, gen, id, req.getUrl().toString());
+                return req.isForMainFrame() && routeLookup(web, gen, id, req.getUrl().toString());
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String target) {
                 return routeLookup(web, gen, id, target);
@@ -176,7 +188,11 @@ public class MainActivity extends BridgeActivity {
         if (!"text/plain".equals(intent.getType())) return;
         CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
         if (shared != null && shared.length() > 0) {
-            pendingShare = shared.toString().substring(0, Math.min(shared.length(), 20000));
+            String value = shared.toString().substring(0, Math.min(shared.length(), 20000));
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (!value.equals(lastShare) || now - lastShareTime > 3000) {
+                pendingShare = value; lastShare = value; lastShareTime = now;
+            }
         }
         intent.removeExtra(Intent.EXTRA_TEXT);
         intent.setAction(Intent.ACTION_MAIN);
@@ -184,6 +200,7 @@ public class MainActivity extends BridgeActivity {
 
     public final class ShareInbox {
         @JavascriptInterface public void lookup(String id, String url) { runOnUiThread(() -> startLookup(id, url)); }
+        @JavascriptInterface public String lookupStatus() { return lookupTrace; }
         @JavascriptInterface public String takeLookup() { synchronized (MainActivity.this) { String result = lookupResult; lookupResult = ""; return result; } }
         @JavascriptInterface
         public String take() {
