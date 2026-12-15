@@ -266,7 +266,7 @@ var SERIES_HINTS = [
 ];
 function norm(s) { return String(s || '').toLowerCase().replace(/[\s\[\]()\-_·,.]/g, ''); }
 function parseListing(text) {
-  var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+  var lines = String(text || '').replace(/https?:\/\/[^\s]+/gi, '').split(/\r?\n/).map(function (l) { return l.replace(/번개장터에서\s*확인하기!?\s*$/,'').trim(); }).filter(Boolean);
   var noise = /^(\d+\s*(초|분|시간|일)\s*전|판매\s*완료|예약중|배송비\s*(포함|별도)?|안전결제|번개톡|찜\s*\d*|조회\s*\d*|채팅\s*\d*|새\s*상품|중고|공유|신고)/;
   var priceRe = /^(?:[₩￦])?\s*(\d{1,3}(?:,\d{3})+|\d{4,})\s*원?$/;
   var price = null, title = '', i, m;
@@ -275,7 +275,7 @@ function parseListing(text) {
     if (m && price === null) { price = Number(m[1].replace(/,/g, '')); continue; }
     if (!title && !m && !/^https?:\/\//i.test(lines[i]) && !noise.test(lines[i]) && lines[i].length >= 2) title = lines[i];
   }
-  if (price === null) { m = String(text).match(/(\d{1,3}(?:,\d{3})+)\s*원/); if (m) price = Number(m[1].replace(/,/g, '')); }
+  if (price === null) { m = lines.join('\n').match(/(?:판매\s*가격|판매가|가격)\s*[:：]?\s*(\d{1,3}(?:,\d{3})+|\d{4,})\s*원?/); if (m) price = Number(m[1].replace(/,/g, '')); }
   title = title.replace(/\s+/g, ' ');
   var all = (title + ' ' + lines.slice(0, 15).join(' '));
   var kind = '';
@@ -322,6 +322,10 @@ function handleErr(e) {
 }
 function doAdd(btn) {
   var f; try { f = readItem(true); } catch (e) { return toast(e.message); }
+  if (/(?:https:\/\/(?:go\.bgzt\.link|go\.bgzt\.shop|m\.bunjang\.co\.kr|www\.bunjang\.co\.kr)\/)/i.test(f.memo) && !(Number(f.list) > 0 || Number(f.want) > 0)) {
+    $('#pmsg').textContent = '공유 상품의 판매가격을 입력해야 저장할 수 있어요.';
+    $('#f_list').focus(); return toast('판매가격을 입력하세요');
+  }
   busyBtn(btn, true);
   api('add', { item: f }).then(function () { closeModal(); toast('추가했어요'); state.busy = false; return refresh(); }).catch(handleErr).then(function () { busyBtn(btn, false); });
 }
@@ -396,7 +400,24 @@ function checkSharedListing() {
   doParse();
   var link = shared.match(/https?:\/\/[^\s]+/i);
   if (link && $('#f_memo')) $('#f_memo').value = link[0];
-  if (!$('#f_name').value) $('#pmsg').textContent = '상품 링크를 받았어요. 상품명과 가격을 직접 확인해 입력하세요.';
+  if (!$('#f_name').value) $('#pmsg').textContent = '상품 링크를 받았어요. 상품명을 입력하세요.';
+  if (!$('#f_want').value && !$('#f_list').value) {
+    var msg = $('#pmsg');
+    msg.className = 'hint bad';
+    msg.textContent = '공유 내용에 판매가격이 없어요. 실제 판매가격을 아래에 입력하세요.';
+    var quick = document.createElement('div');
+    quick.className = 'field';
+    quick.innerHTML = '<label>번개장터 실제 판매가격 (원)</label><input id="sharedPrice" inputmode="numeric" placeholder="예: 20000">';
+    msg.after(quick);
+    $('#sharedPrice').addEventListener('input', function () {
+      var p = parsePrice(this.value);
+      if (p > 0) {
+        $('#f_list').value = p;
+        $('#f_want').value = Math.round(p * (1 - state.meta.fee));
+      } else { $('#f_list').value = ''; $('#f_want').value = ''; }
+      updateCalc();
+    });
+  }
 }
 (function init() {
   var c = load(CACHE_KEY);
