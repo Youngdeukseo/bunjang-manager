@@ -334,7 +334,7 @@ function doAdd(btn) {
 function doDelete(btn, n) {
   var r = deleteSnapshot;
   if (!r || r.row !== n || btn.disabled) return;
-  if (!window.confirm('「' + r.name + '」 상품을 판매관리표에서 삭제할까요?\\n번개장터 실제 상품은 삭제되지 않습니다.')) return;
+  if (!window.confirm('「' + r.name + '」 상품을 판매관리표에서 삭제할까요?\n번개장터 실제 상품은 삭제되지 않습니다.')) return;
   busyBtn(btn, true);
   api('delete', { row: n, expected: r }).then(function () {
     closeModal(); toast('상품을 삭제했어요'); return refresh();
