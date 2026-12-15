@@ -141,7 +141,18 @@ public class MainActivity extends BridgeActivity {
             String value = parsed.getQueryParameter("id");
             if (value != null) lookupTrace += " · id 형식: " + (value.matches("[0-9]+") ? "숫자" : value.matches(".*%[0-9A-Fa-f]{2}.*") ? "인코딩" : "문자") + "(" + value.length() + "자)";
             String nested = parsed.getQueryParameter("url");
-            if (nested != null) lookupTrace += " · url 형식: " + String.valueOf(Uri.parse(nested).getScheme());
+            if (nested != null) {
+                Uri n = Uri.parse(nested);
+                lookupTrace += " · url 구조: " + n.getScheme() + "://" + n.getHost() + n.getPath();
+                if (n.isHierarchical()) {
+                    lookupTrace += " · 내부 키: " + n.getQueryParameterNames();
+                    for (String key : new String[]{"id","pid","productId","product_id","productNo","product_no"}) {
+                        String v = n.getQueryParameter(key);
+                        if (v != null) lookupTrace += " · 내부 " + key + ": " + (v.matches("[0-9]+") ? v : "문자(" + v.length() + ")");
+                    }
+                }
+            }
+            if (value != null && value.matches("[A-Za-z0-9_-]{1,30}")) lookupTrace += " · 공개 링크 id: " + value;
         } catch (Exception ignored) {}
         String direct = productUrl(target, 0);
         if (direct != null && !direct.equals(target)) {
@@ -150,7 +161,8 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
         if (!allowed(target)) {
-            handler.post(() -> finishLookup(gen, id, failure("상품 링크 변환 실패: " + Uri.parse(target).getScheme())));
+            String reason = "상품 링크 변환 실패: " + Uri.parse(target).getScheme();
+            handler.post(() -> finishLookup(gen, id, failure(reason)));
             return true;
         }
         return false;
